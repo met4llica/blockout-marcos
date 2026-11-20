@@ -687,3 +687,16 @@ input[type='color'] {
 @media (max-width: 620px) {
   .help-kbd-grid { grid-template-columns: 1fr; }
 }
+
+.reel-inspector summary { font-size: 12px; font-weight: 600; cursor: pointer; margin-bottom: 10px; }
+.reel-inspector label { display: block; margin: 8px 0; color: var(--text-dim); font-size: 11px; }
+.reel-inspector textarea { display: block; min-height: 58px; margin: 5px 0; resize: vertical; }
+.reel-inspector button { margin: 4px 4px 4px 0; }
+.reel-inspector fieldset { border: 1px solid var(--border); border-radius: var(--radius); margin: 10px 0; min-width: 0; }
+.reel-inspector p { overflow-wrap: anywhere; }
+.reel-inspector input[type=number] { width: 46%; margin-right: 3%; }
+.reel-inspector small { display: block; color: var(--text-dim); }
+.splice-backdrop { position: fixed; inset: 0; background: #000b; z-index: 1000; display: grid; place-items: center; padding: 24px; }
+.splice-dialog { width: min(1120px, 94vw); max-height: 92vh; overflow: auto; background: var(--bg); color: var(--text); border: 1px solid var(--border-strong); border-radius: 10px; padding: 20px; box-shadow: 0 16px 60px #0009; }
+.splice-dialog h2 { flex: 1; }
+.splice-dialog img, .splice-dialog video { max-height: 52vh; width: 100%; object-fit: contain; background: #111; }

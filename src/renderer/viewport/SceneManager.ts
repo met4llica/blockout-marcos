@@ -1442,6 +1442,7 @@ export class SceneManager {
     const camState = state.camera
     let az = Math.atan2(camState.position.x - es.position.x, camState.position.z - es.position.z)
     if (!isFinite(az)) az = 0
+    if (['CU', 'MCU', 'ECU'].includes(size)) az = es.heading + Math.PI
     const px = es.position.x + Math.sin(az) * distance
     const pz = es.position.z + Math.cos(az) * distance
     const py = es.position.y + targetHeight
@@ -1449,6 +1450,12 @@ export class SceneManager {
     const dy = es.position.y + targetHeight - py
     const tilt = Math.atan2(dy, distance)
 
+    s.mutate('clear framing aim lock', doc => {
+      const sh = doc.scenes.flatMap(sc => [...sc.shots, ...(sc.drafts ?? [])]).find(sh => sh.id === this.shot!.id)!
+      delete sh.camera.trackEntityId
+      delete sh.camera.trackHeight
+      delete sh.camera.movePresetId
+    })
     const mark = this.activeCameraMark()
     if (!mark) {
       s.dropCameraMark({ x: px, y: py, z: pz }, pan, tilt, lens)
@@ -1482,7 +1489,7 @@ export class SceneManager {
     const state = this.evaluator.evaluate(s.time)
     const selected = selectedEntityIds(s.selection)
     let entities = this.docScene.entities.filter((e) => selected.includes(e.id))
-    if (entities.length < 2) {
+    if (entities.length === 0) {
       entities = this.docScene.entities.filter((e) => e.assetId.startsWith('person.'))
     }
     if (entities.length === 0) entities = this.docScene.entities.slice(0, 2)
@@ -1731,7 +1738,8 @@ export class SceneManager {
         tilt: cam0.tilt,
         focalLength: cam0.focalLength
       },
-      duration
+      duration,
+      preserveFraming: this.shot.aspect === '9:16'
     })
     const shotId = this.shot.id
     const marks = specs.map((spec) => ({
@@ -1755,7 +1763,11 @@ export class SceneManager {
         shot.camera.movePresetId = preset.id
         // Aim-lock moves stay glued to the subject even if marks are re-timed
         // or dragged; framed moves (whip pan, static pan) aim by their marks.
-        if (preset.track) shot.camera.trackEntityId = subject.id
+        if (preset.track) {
+          shot.camera.trackEntityId = subject.id
+          if (preset.category === 'orbit & arc') shot.camera.trackHeight = cam0.position.y - subject.pos.y + Math.tan(cam0.tilt) * Math.hypot(cam0.position.x-subject.pos.x,cam0.position.z-subject.pos.z)
+          else delete shot.camera.trackHeight
+        }
         else delete shot.camera.trackEntityId
       }
     })

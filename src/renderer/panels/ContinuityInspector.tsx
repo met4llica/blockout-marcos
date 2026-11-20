@@ -13,12 +13,12 @@ export function ContinuityInspector({scene,shot}: {scene:Scene;shot:Shot}): JSX.
    const ref=await window.blockout.importAsset(folder,source)
    mutate(sc=>{sc.continuity!.find(c=>c.id===id)!.images.push(ref.relativePath)})
  }catch(e){setError(String(e))}}
- return <details className="panel-section"><summary>Continuidad</summary>{error&&<p role="alert">{error}</p>}
+ return <details className="panel-section reel-inspector"><summary>Continuidad</summary>{error&&<p role="alert">{error}</p>}
  {(scene.continuity??[]).map(card=><fieldset key={card.id}><legend>{labels[roles.indexOf(card.role)]}</legend>
  <textarea aria-label="Ficha de continuidad" value={card.notes} onChange={e=>mutate(sc=>{sc.continuity!.find(c=>c.id===card.id)!.notes=e.target.value})}/>
  <label><input type="checkbox" checked={shot.continuityIds?.includes(card.id)??false} onChange={e=>mutate((_sc,sh)=>{sh.continuityIds=(sh.continuityIds??[]).filter(id=>id!==card.id);if(e.target.checked)sh.continuityIds.push(card.id)})}/>Usar en esta toma</label>
- {card.images.map(path=><p key={path}>{path}</p>)}<button onClick={()=>void addImage(card.id)}>Agregar imagen</button>
+ {card.images.map(path=><p key={path}>{path}</p>)}<button className="btn small" onClick={()=>void addImage(card.id)}>Agregar imagen</button>
  </fieldset>)}
- {roles.map((role,i)=><button key={role} onClick={()=>mutate(sc=>{sc.continuity??=[];sc.continuity.push({id:newId('continuity'),role,notes:'',images:[]})})}>+ {labels[i]}</button>)}
+ {roles.map((role,i)=><button className="btn small" key={role} onClick={()=>mutate(sc=>{sc.continuity??=[];sc.continuity.push({id:newId('continuity'),role,notes:'',images:[]})})}>+ {labels[i]}</button>)}
  </details>
 }

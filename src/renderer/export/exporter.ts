@@ -325,7 +325,7 @@ export async function exportShot(opts: ExportOptions): Promise<ExportResult> {
       if (isCancelled()) break
       manager.renderFrameAt(renderer, t, width, height, 'clean', { showLabels: stillLabels })
       const png = await canvasPng(canvas)
-      if (name === 'first' || name === 'last') await window.blockout.exportWriteFile(`${pkg}/${name === 'first' ? 'guia_primer_cuadro' : 'guia_ultimo_cuadro'}.png`,png)
+      if (profile.id === 'seedance-2.5-marcos' && (name === 'first' || name === 'last')) await window.blockout.exportWriteFile(`${pkg}/${name === 'first' ? 'guia_primer_cuadro' : 'guia_ultimo_cuadro'}.png`,png)
       await window.blockout.exportWriteFile(
         `${pkg}/stills/${sanitize(shot.name)}_${name}.png`,
         png
@@ -339,6 +339,7 @@ export async function exportShot(opts: ExportOptions): Promise<ExportResult> {
       await canvasPng(canvas)
     )
 
+    if (profile.id === 'seedance-2.5-marcos') {
     await window.blockout.exportWriteFile(`${pkg}/textos.srt`, toSrt(shotCues(scene,shot,'texts'),shot.duration))
     await window.blockout.exportWriteFile(`${pkg}/locucion.srt`, toSrt(shotCues(scene,shot,'voice'),shot.duration))
 
@@ -346,6 +347,7 @@ export async function exportShot(opts: ExportOptions): Promise<ExportResult> {
       await window.blockout.exportWriteFile(`${pkg}/${ref.path}`,await window.blockout.readProjectFile(s.projectFolder!,ref.path))
     }
     await window.blockout.exportWriteFile(`${pkg}/prompt_imagen.txt`,imageGuidePrompt(scene,shot))
+    }
     // --- Prompt, metadata, ComfyUI workflow
     await window.blockout.exportWriteFile(`${pkg}/prompt.txt`, generatePrompt(scene, shot, profile) + '\n')
     await window.blockout.exportWriteFile(`${pkg}/metadata.json`, buildMetadata(scene, shot, profile))
@@ -484,7 +486,7 @@ export async function exportScene(opts: ExportOptions): Promise<ExportResult> {
   if (!opts.passes.clean) return { ok: false, error: 'Scene montage requires clean video.' }
   if (new Set(scene.shots.map((sh) => `${sh.aspect}@${sh.fps}`)).size !== 1) return { ok: false, error: 'All scene shots must have the same aspect and fps.' }
   const root = `${s.projectFolder}/exports/${sanitize(scene.name)}/scene-${new Date().toISOString().replace(/[:.]/g, '-')}`
-  const originalShot = s.shotId, originalTime = s.time
+  const originalShot = s.shotId, originalTime = s.time, originalPlaying = s.playing
   const clips: string[] = [], entries: { name: string; folder: string; duration: number }[] = []
   const sheet = document.createElement('canvas')
   const cellW = 540, cellH = Math.round(cellW / ASPECT_RATIOS[scene.shots[0]!.aspect]), captionH = 40
@@ -533,6 +535,7 @@ export async function exportScene(opts: ExportOptions): Promise<ExportResult> {
   } finally {
     if (originalShot) s.selectShot(originalShot)
     s.setTime(originalTime)
+    s.setPlaying(originalPlaying)
     sceneExportRunning = false
   }
 }
