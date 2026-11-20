@@ -1,3 +1,4 @@
+import { ShotEvaluator } from './evaluate'
 import type { ReelLayer, Scene, Shot, TimedReelText } from './types'
 export const emptyReel = (): ReelLayer => ({ hook: '', texts: [], voice: [], music: '', ambience: '' })
 export function wordsPerSecond(cue: TimedReelText): number {
@@ -34,4 +35,19 @@ export function activeVariant(shot: Shot): NonNullable<Shot['variants']>[number]
 export function splicePair(scene: Scene, shot: Shot): [Shot,Shot] | null {
   const i = scene.shots.findIndex(s => s.id === shot.id)
   return i > 0 ? [scene.shots[i-1]!,shot] : null
+}
+
+export function imageGuidePrompt(scene: Scene, shot: Shot): string {
+ const evaluator = new ShotEvaluator(scene,shot)
+ const describe = (t: number): string => {
+  const state=evaluator.evaluate(t),cam=state.camera
+  const point=(p:{x:number;y:number;z:number}):string=>`(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}) meters`
+  return `At ${t.toFixed(3)} s: ${shot.aspect} frame, ${cam.focalLength.toFixed(0)}mm lens; camera at ${point(cam.position)}, pan ${(cam.pan*180/Math.PI).toFixed(1)} degrees, tilt ${(cam.tilt*180/Math.PI).toFixed(1)} degrees. Subjects: ${state.entities.map(e=>`${scene.entities.find(s=>s.id===e.entityId)?.name ?? e.entityId} at ${point(e.position)}, facing ${(e.heading*180/Math.PI).toFixed(1)} degrees`).join('; ') || 'empty set'}.`
+ }
+ return ['STILL IMAGE GUIDES ? '+shot.name,'Create the first and last stills separately using the attached guide images for composition and subject placement only. Preserve appearance from the assigned real references; never infer identity from the grey-box models.',
+ 'FIRST FRAME ? guia_primer_cuadro.png',describe(0),
+ 'LAST FRAME ? guia_ultimo_cuadro.png',describe(Math.max(0,shot.duration-1/shot.fps)),
+ `Lighting: ${scene.environment.lighting}; key/sun azimuth ${scene.environment.sunAzimuth.toFixed(2)} radians, elevation ${scene.environment.sunElevation.toFixed(2)} radians; fog ${scene.environment.fog.toFixed(2)}.`,
+ ...continuityAssignments(scene,shot).map(r=>`${r.tag} = ${r.path}: ${r.role}. ${r.notes}`),
+ 'No readable text, logos, added people or animals. Keep the exact framing, subject positions and light continuity.'].join('\n\n')
 }

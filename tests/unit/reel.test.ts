@@ -37,3 +37,16 @@ it('roundtrips active variants and pairs only adjacent shots',async()=>{
  expect(activeVariant({...second,activeVariantId:'missing'})).toBeUndefined()
  expect(parseProject(serializeProject(doc)).doc!.scenes[0]!.shots[1]).toEqual(second)
 })
+
+it('describes both actual frame times, subjects, lens and lighting for still guides',async()=>{
+ const {imageGuidePrompt}=await import('@engine/reel')
+ const scene=createProject('guides').scenes[0]!,shot=scene.shots[0]!
+ shot.duration=2;shot.fps=24
+ const prompt=imageGuidePrompt(scene,shot)
+ expect(prompt).toContain('FIRST FRAME ? guia_primer_cuadro.png')
+ expect(prompt).toContain('LAST FRAME ? guia_ultimo_cuadro.png')
+ expect(prompt).toContain('At 1.958 s: 9:16 frame')
+ expect(prompt).toContain('35mm lens')
+ expect(prompt).toContain('Lighting: day')
+ expect(prompt).toContain('Subjects: empty set')
+})

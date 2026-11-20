@@ -1,4 +1,4 @@
-import { toSrt, sceneCues, shotCues, continuityAssignments } from '@engine/reel'
+import { toSrt, sceneCues, shotCues, continuityAssignments, imageGuidePrompt } from '@engine/reel'
 // Modified for cross-platform Windows support in 2026; see MODIFICATIONS.md.
 /**
  * The Deliver pipeline. Exports are deterministic: the timeline is stepped
@@ -325,6 +325,7 @@ export async function exportShot(opts: ExportOptions): Promise<ExportResult> {
       if (isCancelled()) break
       manager.renderFrameAt(renderer, t, width, height, 'clean', { showLabels: stillLabels })
       const png = await canvasPng(canvas)
+      if (name === 'first' || name === 'last') await window.blockout.exportWriteFile(`${pkg}/${name === 'first' ? 'guia_primer_cuadro' : 'guia_ultimo_cuadro'}.png`,png)
       await window.blockout.exportWriteFile(
         `${pkg}/stills/${sanitize(shot.name)}_${name}.png`,
         png
@@ -344,6 +345,7 @@ export async function exportShot(opts: ExportOptions): Promise<ExportResult> {
     for (const ref of continuityAssignments(scene,shot)) {
       await window.blockout.exportWriteFile(`${pkg}/${ref.path}`,await window.blockout.readProjectFile(s.projectFolder!,ref.path))
     }
+    await window.blockout.exportWriteFile(`${pkg}/prompt_imagen.txt`,imageGuidePrompt(scene,shot))
     // --- Prompt, metadata, ComfyUI workflow
     await window.blockout.exportWriteFile(`${pkg}/prompt.txt`, generatePrompt(scene, shot, profile) + '\n')
     await window.blockout.exportWriteFile(`${pkg}/metadata.json`, buildMetadata(scene, shot, profile))
