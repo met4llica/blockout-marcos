@@ -43,8 +43,8 @@ it('describes both actual frame times, subjects, lens and lighting for still gui
  const scene=createProject('guides').scenes[0]!,shot=scene.shots[0]!
  shot.duration=2;shot.fps=24
  const prompt=imageGuidePrompt(scene,shot)
- expect(prompt).toContain('FIRST FRAME ? guia_primer_cuadro.png')
- expect(prompt).toContain('LAST FRAME ? guia_ultimo_cuadro.png')
+ expect(prompt).toContain('FIRST FRAME - guia_primer_cuadro.png')
+ expect(prompt).toContain('LAST FRAME - guia_ultimo_cuadro.png')
  expect(prompt).toContain('At 1.958 s: 9:16 frame')
  expect(prompt).toContain('35mm lens')
  expect(prompt).toContain('Lighting: day')

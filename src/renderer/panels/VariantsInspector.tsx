@@ -19,13 +19,13 @@ export function VariantsInspector({scene,shot}: {scene:Scene;shot:Shot}): JSX.El
  const change=(id:string,fn:(sh:Shot)=>void):void=>useStore.getState().mutate('Variantes y empalmes',doc=>fn(doc.scenes.find(s=>s.id===scene.id)!.shots.find(s=>s.id===id)!))
  const pair=splicePair(scene,shot)
  const importClip=async():Promise<void>=>{try{
-  const folder=useStore.getState().projectFolder;if(!folder)throw new Error('Guard? el proyecto primero')
+  const folder=useStore.getState().projectFolder;if(!folder)throw new Error('Guardá el proyecto primero')
   const source=await window.blockout.pickFile([{name:'Clip generado',extensions:['mp4','webm','mov']}]);if(!source)return
   const result=await window.blockout.importAsset(folder,source),id=newId('variant')
   change(shot.id,sh=>{sh.variants??=[];sh.variants.push({id,name:result.name,path:result.relativePath});sh.activeVariantId=id})
  }catch(e){setError(String(e))}}
  const review=async():Promise<void>=>{
-  if(!pair)return;const state=useStore.getState();if(state.exportProgress.running){setError('Esper? a que termine la exportaci?n');return}
+  if(!pair)return;const state=useStore.getState();if(state.exportProgress.running){setError('Esperá a que termine la exportación');return}
   const originalShot=state.shotId,originalTime=state.time,playing=state.playing
   const urls:string[]=[];setBusy(true);setError('');state.setPlaying(false)
   try{for(const [i,take] of pair.entries()){
@@ -37,10 +37,10 @@ export function VariantsInspector({scene,shot}: {scene:Scene;shot:Shot}): JSX.El
   finally{if(originalShot)state.selectShot(originalShot);state.setTime(originalTime);state.setPlaying(playing);setBusy(false)}
  }
  const selector=(sh:Shot):JSX.Element=><select aria-label={`Variante ${sh.name}`} value={sh.activeVariantId??''} onChange={e=>change(sh.id,s=>{s.activeVariantId=e.target.value||undefined})}><option value="">Sin variante</option>{sh.variants?.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select>
- return <details className="panel-section"><summary>Variantes ? Revisar empalmes</summary>
+ return <details className="panel-section"><summary>Variantes / Revisar empalmes</summary>
  {error&&<p role="alert">{error}</p>}<button onClick={()=>void importClip()}>Importar clip generado</button>{selector(shot)}
  {pair?<><button disabled={busy} onClick={()=>void review()}>Revisar empalmes</button>
- <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}}>{pair.map((sh,i)=><div key={sh.id}><p>{sh.name} ? {i===0?'?ltimo':'Primer'} cuadro</p>{selector(sh)}<p>Boceto</p>{reviewed===shot.id&&sketch[i]&&<img alt={`Boceto ${sh.name}`} src={sketch[i]} style={{width:'100%'}}/>}<p>Variante elegida</p><VariantEdge shot={sh} edge={i===0?'last':'first'}/></div>)}</div>
+ <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}}>{pair.map((sh,i)=><div key={sh.id}><p>{sh.name} / {i===0?'Último':'Primer'} cuadro</p>{selector(sh)}<p>Boceto</p>{reviewed===shot.id&&sketch[i]&&<img alt={`Boceto ${sh.name}`} src={sketch[i]} style={{width:'100%'}}/>}<p>Variante elegida</p><VariantEdge shot={sh} edge={i===0?'last':'first'}/></div>)}</div>
  <label>Notas del empalme<textarea value={shot.spliceNotes??''} onChange={e=>change(shot.id,s=>{s.spliceNotes=e.target.value})}/></label></>:<p>La primera toma no tiene empalme anterior.</p>}
  </details>
 }

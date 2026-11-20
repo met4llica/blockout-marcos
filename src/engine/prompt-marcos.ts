@@ -43,6 +43,6 @@ export function generateMarcosPrompt(scene: Scene, shot: Shot): string {
       lines.push(`${entity.label?.text || entity.name} ${verb} from ${point(from.position)} to ${point(to.position)}. End state: at ${point(to.position)}, facing ${(to.heading * 180 / Math.PI).toFixed(1)}?${to.joints ? ', holds the marked joint pose' : ''}.`)
     }
   }
-  lines.push('Sound', shot.promptSettings?.sound || '[EDIT: ambience, dialogue and music.]', `No ${shot.promptSettings?.exclusions || '[EDIT: unwanted people, objects, text and effects].'}`)
+  lines.push('Sound', [shot.promptSettings?.sound, shot.reel?.ambience || scene.reel?.ambience, shot.reel?.music || scene.reel?.music].filter(Boolean).join('\n') || '[EDIT: ambience, dialogue and music.]', `No ${shot.promptSettings?.exclusions || '[EDIT: unwanted people, objects, text and effects].'}`)
   return lines.join('\n\n')
 }
