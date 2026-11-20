@@ -1,0 +1,25 @@
+import type { ReelLayer, Scene, Shot, TimedReelText } from './types'
+export const emptyReel = (): ReelLayer => ({ hook: '', texts: [], voice: [], music: '', ambience: '' })
+export function wordsPerSecond(cue: TimedReelText): number {
+  return cue.text.trim() ? cue.text.trim().split(/\s+/u).length / Math.max(0.001, cue.end - cue.start) : 0
+}
+function stamp(t: number): string {
+  const ms = Math.round(Math.max(0, t) * 1000)
+  return `${String(Math.floor(ms / 3600000)).padStart(2, '0')}:${String(Math.floor(ms / 60000) % 60).padStart(2, '0')}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')},${String(ms % 1000).padStart(3, '0')}`
+}
+export function toSrt(cues: TimedReelText[], duration: number): string {
+  return cues.filter(c => Number.isFinite(c.start) && Number.isFinite(c.end) && c.end > Math.max(0, c.start) && c.start < duration && c.text.trim()).sort((a,b) => a.start-b.start).map((c,i) => `${i+1}\n${stamp(c.start)} --> ${stamp(Math.min(duration,c.end))}\n${c.text.trim()}\n`).join('\n')
+}
+export function sceneCues(scene: Scene, kind: 'texts' | 'voice'): TimedReelText[] {
+  let offset = 0
+  const cues = [...(scene.reel?.[kind] ?? [])]
+  for (const shot of scene.shots) {
+    cues.push(...(shot.reel?.[kind] ?? []).filter(c => c.start < shot.duration && c.end > 0).map(c => ({ ...c, start: offset + Math.max(0,c.start), end: offset + Math.min(shot.duration,c.end) })))
+    offset += shot.duration
+  }
+  return cues
+}
+export function shotCues(scene: Scene, shot: Shot, kind: 'texts' | 'voice'): TimedReelText[] {
+  const offset = scene.shots.slice(0,scene.shots.indexOf(shot)).reduce((n,s) => n+s.duration,0)
+  return [...(shot.reel?.[kind] ?? []), ...(scene.reel?.[kind] ?? []).filter(c => c.end > offset && c.start < offset+shot.duration).map(c => ({...c,start:Math.max(0,c.start-offset),end:Math.min(shot.duration,c.end-offset)}))]
+}

@@ -1,3 +1,4 @@
+import { toSrt, sceneCues, shotCues } from '@engine/reel'
 // Modified for cross-platform Windows support in 2026; see MODIFICATIONS.md.
 /**
  * The Deliver pipeline. Exports are deterministic: the timeline is stepped
@@ -337,6 +338,9 @@ export async function exportShot(opts: ExportOptions): Promise<ExportResult> {
       await canvasPng(canvas)
     )
 
+    await window.blockout.exportWriteFile(`${pkg}/textos.srt`, toSrt(shotCues(scene,shot,'texts'),shot.duration))
+    await window.blockout.exportWriteFile(`${pkg}/locucion.srt`, toSrt(shotCues(scene,shot,'voice'),shot.duration))
+
     // --- Prompt, metadata, ComfyUI workflow
     await window.blockout.exportWriteFile(`${pkg}/prompt.txt`, generatePrompt(scene, shot, profile) + '\n')
     await window.blockout.exportWriteFile(`${pkg}/metadata.json`, buildMetadata(scene, shot, profile))
@@ -513,6 +517,9 @@ export async function exportScene(opts: ExportOptions): Promise<ExportResult> {
     const blob = await new Promise<Blob | null>((r) => sheet.toBlob(r, 'image/jpeg', 0.93))
     if (!blob) throw new Error('Cut sheet encoding failed.')
     await window.blockout.exportWriteFile(`${root}/empalmes.jpg`, await blob.arrayBuffer())
+    const duration = scene.shots.reduce((n,sh)=>n+sh.duration,0)
+    await window.blockout.exportWriteFile(`${root}/textos.srt`,toSrt(sceneCues(scene,'texts'),duration))
+    await window.blockout.exportWriteFile(`${root}/locucion.srt`,toSrt(sceneCues(scene,'voice'),duration))
     await window.blockout.exportWriteFile(`${root}/manifest.json`, JSON.stringify({ scene: scene.name, shots: entries }, null, 2))
     s.setExportProgress({ lastPackagePath: root })
     return { ok: true, packagePath: root }

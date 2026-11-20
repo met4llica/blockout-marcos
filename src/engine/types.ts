@@ -196,7 +196,11 @@ export interface ReferenceVideo {
   timeOffset: number
 }
 
+export interface TimedReelText { start: number; end: number; text: string }
+export interface ReelLayer { hook: string; texts: TimedReelText[]; voice: TimedReelText[]; music: string; ambience: string }
+
 export interface Shot {
+  reel?: ReelLayer
   id: string
   /** Film-style name, e.g. '1A'. */
   name: string
@@ -261,6 +265,7 @@ export interface ScanRef {
 }
 
 export interface Scene {
+  reel?: ReelLayer
   id: string
   name: string
   number: number

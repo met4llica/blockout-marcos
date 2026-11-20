@@ -6,6 +6,7 @@
  * degrees where a filmmaker expects degrees.
  */
 
+import { ReelInspector } from './ReelInspector'
 import { useStore } from '../store'
 import { emit } from '../bus'
 import { useState } from 'react'
@@ -135,6 +136,7 @@ export function Inspector(): JSX.Element {
         </div>
       </div>
       {body}
+      <ReelInspector scene={scene} shot={shot} />
     </div>
   )
 }
