@@ -25,3 +25,15 @@ it('assigns selected continuity references sequentially and preserves them',asyn
  expect(generateMarcosPrompt(scene,shot)).toContain('@Image1 = assets/coat.png: wardrobe only. Matte')
  expect(parseProject(serializeProject(doc)).doc!.scenes[0]!.continuity).toEqual(scene.continuity)
 })
+
+it('roundtrips active variants and pairs only adjacent shots',async()=>{
+ const {activeVariant,splicePair}=await import('@engine/reel')
+ const doc=createProject('variants'),scene=doc.scenes[0]!,first=scene.shots[0]!
+ const second={...first,id:'second',variants:[{id:'v1',name:'Generated',path:'assets/clip.mp4'}],activeVariantId:'v1',spliceNotes:'Match hands'}
+ scene.shots.push(second)
+ expect(splicePair(scene,first)).toBeNull()
+ expect(splicePair(scene,second)).toEqual([first,second])
+ expect(activeVariant(second)?.path).toBe('assets/clip.mp4')
+ expect(activeVariant({...second,activeVariantId:'missing'})).toBeUndefined()
+ expect(parseProject(serializeProject(doc)).doc!.scenes[0]!.shots[1]).toEqual(second)
+})

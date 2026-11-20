@@ -199,7 +199,12 @@ export interface ReferenceVideo {
 export interface TimedReelText { start: number; end: number; text: string }
 export interface ReelLayer { hook: string; texts: TimedReelText[]; voice: TimedReelText[]; music: string; ambience: string }
 
+export interface ShotVariant { id: string; name: string; path: string }
+
 export interface Shot {
+  variants?: ShotVariant[]
+  activeVariantId?: string
+  spliceNotes?: string
   reel?: ReelLayer
   continuityIds?: string[]
   id: string

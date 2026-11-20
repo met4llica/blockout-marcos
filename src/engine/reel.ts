@@ -27,3 +27,11 @@ export function shotCues(scene: Scene, shot: Shot, kind: 'texts' | 'voice'): Tim
 export function continuityAssignments(scene: Scene, shot: Shot): { tag: string; path: string; role: string; notes: string }[] {
   return (scene.continuity ?? []).filter(c => shot.continuityIds?.includes(c.id)).flatMap(c => c.images.map(path => ({ path, role: c.role, notes: c.notes }))).map((ref,i) => ({...ref,tag:`@Image${i+1}`}))
 }
+
+export function activeVariant(shot: Shot): NonNullable<Shot['variants']>[number] | undefined {
+  return shot.variants?.find(v => v.id === shot.activeVariantId)
+}
+export function splicePair(scene: Scene, shot: Shot): [Shot,Shot] | null {
+  const i = scene.shots.findIndex(s => s.id === shot.id)
+  return i > 0 ? [scene.shots[i-1]!,shot] : null
+}

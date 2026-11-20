@@ -1,3 +1,4 @@
+import { VariantsInspector } from './VariantsInspector'
 import { ContinuityInspector } from './ContinuityInspector'
 /**
  * Context-sensitive right panel. Content is driven by store.selection and the
@@ -139,6 +140,7 @@ export function Inspector(): JSX.Element {
       {body}
       <ReelInspector scene={scene} shot={shot} />
       <ContinuityInspector scene={scene} shot={shot} />
+      <VariantsInspector scene={scene} shot={shot} />
     </div>
   )
 }
