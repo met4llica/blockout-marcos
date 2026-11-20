@@ -23,3 +23,7 @@ export function shotCues(scene: Scene, shot: Shot, kind: 'texts' | 'voice'): Tim
   const offset = scene.shots.slice(0,scene.shots.indexOf(shot)).reduce((n,s) => n+s.duration,0)
   return [...(shot.reel?.[kind] ?? []), ...(scene.reel?.[kind] ?? []).filter(c => c.end > offset && c.start < offset+shot.duration).map(c => ({...c,start:Math.max(0,c.start-offset),end:Math.min(shot.duration,c.end-offset)}))]
 }
+
+export function continuityAssignments(scene: Scene, shot: Shot): { tag: string; path: string; role: string; notes: string }[] {
+  return (scene.continuity ?? []).filter(c => shot.continuityIds?.includes(c.id)).flatMap(c => c.images.map(path => ({ path, role: c.role, notes: c.notes }))).map((ref,i) => ({...ref,tag:`@Image${i+1}`}))
+}

@@ -1,3 +1,4 @@
+import { continuityAssignments } from './reel'
 /** Mark-derived motion instructions; no appearance is inferred from grey-box actors. */
 import { assetSpec } from './assets'
 import { ShotEvaluator } from './evaluate'
@@ -22,7 +23,7 @@ export function generateMarcosPrompt(scene: Scene, shot: Shot): string {
     `Target output: one ${shot.duration.toFixed(1)}-second reel, ${shot.aspect}, 1 shot (shot ${scene.shots.indexOf(shot) + 1} of ${scene.shots.length} in the scene).`,
     'Reference assignments',
     '@Video1 = reference.mp4: camera movement, framing, subject blocking and timing only. Do not copy placeholder appearance.',
-    shot.promptSettings?.references || subjects.map((e, i) => `@Image${i + 1} = [EDIT: reference file for ${e.label?.text || e.name}]; defines identity, wardrobe and appearance only.`).join('\n') || '@Image1 = [EDIT: scene appearance reference].',
+    continuityAssignments(scene,shot).map(r => `${r.tag} = ${r.path}: ${r.role} only. ${r.notes}`).join('\n') || shot.promptSettings?.references || subjects.map((e, i) => `@Image${i + 1} = [EDIT: reference file for ${e.label?.text || e.name}]; defines identity, wardrobe and appearance only.`).join('\n') || '@Image1 = [EDIT: scene appearance reference].',
     'Coordinates: meters; +X right, -Z forward. Headings in degrees.']
   for (let i = 1; i < boundaries.length; i++) {
     const start = boundaries[i - 1]!, end = boundaries[i]!

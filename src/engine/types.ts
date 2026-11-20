@@ -201,6 +201,7 @@ export interface ReelLayer { hook: string; texts: TimedReelText[]; voice: TimedR
 
 export interface Shot {
   reel?: ReelLayer
+  continuityIds?: string[]
   id: string
   /** Film-style name, e.g. '1A'. */
   name: string
@@ -264,7 +265,11 @@ export interface ScanRef {
   holdout?: boolean
 }
 
+export type ContinuityRole = 'identity' | 'wardrobe' | 'location' | 'props' | 'lighting'
+export interface ContinuityCard { id: string; role: ContinuityRole; notes: string; images: string[] }
+
 export interface Scene {
+  continuity?: ContinuityCard[]
   reel?: ReelLayer
   id: string
   name: string

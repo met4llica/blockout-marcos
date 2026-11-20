@@ -14,3 +14,14 @@ it('exports timed captions, offsets shot cues and clips scene cues',()=>{
  const doc=createProject('persist');doc.scenes[0]!.reel=scene.reel
  expect(parseProject(serializeProject(doc)).doc!.scenes[0]!.reel).toEqual(scene.reel)
 })
+
+it('assigns selected continuity references sequentially and preserves them',async()=>{
+ const {continuityAssignments}=await import('@engine/reel')
+ const doc=createProject('references'),scene=doc.scenes[0]!,shot=scene.shots[0]!
+ scene.continuity=[{id:'face',role:'identity',notes:'Official face',images:['assets/face.png','assets/profile.png']},{id:'coat',role:'wardrobe',notes:'Matte',images:['assets/coat.png']}]
+ shot.continuityIds=['coat']
+ expect(continuityAssignments(scene,shot)).toEqual([{tag:'@Image1',path:'assets/coat.png',role:'wardrobe',notes:'Matte'}])
+ const {generateMarcosPrompt}=await import('@engine/prompt-marcos')
+ expect(generateMarcosPrompt(scene,shot)).toContain('@Image1 = assets/coat.png: wardrobe only. Matte')
+ expect(parseProject(serializeProject(doc)).doc!.scenes[0]!.continuity).toEqual(scene.continuity)
+})

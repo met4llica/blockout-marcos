@@ -1,0 +1,24 @@
+import { useState } from 'react'
+import { useStore } from '../store'
+import { newId } from '@engine/ids'
+import type { Scene, Shot, ContinuityRole } from '@engine/types'
+const roles: ContinuityRole[] = ['identity','wardrobe','location','props','lighting']
+const labels = ['Identidad','Ropa','Locaci?n','Utiler?a','Luz']
+export function ContinuityInspector({scene,shot}: {scene:Scene;shot:Shot}): JSX.Element {
+ const [error,setError]=useState('')
+ const mutate=(fn:(sc:Scene,sh:Shot)=>void):void=>useStore.getState().mutate('Continuidad',doc=>{const sc=doc.scenes.find(s=>s.id===scene.id)!;fn(sc,sc.shots.find(s=>s.id===shot.id)!)})
+ const addImage=async(id:string):Promise<void>=>{try{
+   const folder=useStore.getState().projectFolder;if(!folder)throw new Error('Guard? el proyecto primero')
+   const source=await window.blockout.pickFile([{name:'Referencia',extensions:['png','jpg','jpeg','webp']}]);if(!source)return
+   const ref=await window.blockout.importAsset(folder,source)
+   mutate(sc=>{sc.continuity!.find(c=>c.id===id)!.images.push(ref.relativePath)})
+ }catch(e){setError(String(e))}}
+ return <details className="panel-section"><summary>Continuidad</summary>{error&&<p role="alert">{error}</p>}
+ {(scene.continuity??[]).map(card=><fieldset key={card.id}><legend>{labels[roles.indexOf(card.role)]}</legend>
+ <textarea aria-label="Ficha de continuidad" value={card.notes} onChange={e=>mutate(sc=>{sc.continuity!.find(c=>c.id===card.id)!.notes=e.target.value})}/>
+ <label><input type="checkbox" checked={shot.continuityIds?.includes(card.id)??false} onChange={e=>mutate((_sc,sh)=>{sh.continuityIds=(sh.continuityIds??[]).filter(id=>id!==card.id);if(e.target.checked)sh.continuityIds.push(card.id)})}/>Usar en esta toma</label>
+ {card.images.map(path=><p key={path}>{path}</p>)}<button onClick={()=>void addImage(card.id)}>Agregar imagen</button>
+ </fieldset>)}
+ {roles.map((role,i)=><button key={role} onClick={()=>mutate(sc=>{sc.continuity??=[];sc.continuity.push({id:newId('continuity'),role,notes:'',images:[]})})}>+ {labels[i]}</button>)}
+ </details>
+}

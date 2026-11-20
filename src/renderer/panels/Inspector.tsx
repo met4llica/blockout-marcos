@@ -1,3 +1,4 @@
+import { ContinuityInspector } from './ContinuityInspector'
 /**
  * Context-sensitive right panel. Content is driven by store.selection and the
  * current mode: nothing selected → scene/lighting/shot; an entity, the shot
@@ -137,6 +138,7 @@ export function Inspector(): JSX.Element {
       </div>
       {body}
       <ReelInspector scene={scene} shot={shot} />
+      <ContinuityInspector scene={scene} shot={shot} />
     </div>
   )
 }
