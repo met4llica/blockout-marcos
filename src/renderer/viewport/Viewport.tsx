@@ -327,6 +327,8 @@ function GizmoModeRow(): JSX.Element {
 }
 
 export function Viewport(): JSX.Element {
+  const [safeZone,setSafeZone] = useState(false)
+  const activeAspect = useStore(s=>s.shot()?.aspect)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [viewRect, setViewRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
   const [pipRect, setPipRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
@@ -537,6 +539,11 @@ export function Viewport(): JSX.Element {
         </div>
       )}
 
+      {activeAspect === '9:16' && mode !== 'deliver' && <button className="btn small" style={{position:'absolute',left:14,bottom:44,zIndex:6}} onClick={()=>setSafeZone(!safeZone)} aria-pressed={safeZone}>Zona segura 9:16</button>}
+      {safeZone && activeAspect === '9:16' && mode !== 'deliver' && (lookThrough ? viewRect : pipRect) && (()=>{
+        const rect=(lookThrough?viewRect:pipRect)!
+        return <div aria-label="Zona segura para reel" style={{position:'absolute',left:rect.x+rect.w*0.08,top:rect.y+rect.h*0.14,width:rect.w*0.77,height:rect.h*0.66,border:'1px dashed #e4be70',pointerEvents:'none',zIndex:6}}><span style={{fontSize:10,color:'#e4be70'}}>ZONA SEGURA</span></div>
+      })()}
       {showLetterbox && viewRect && (
         <div
           style={{
