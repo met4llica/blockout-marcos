@@ -11,7 +11,8 @@ import { useStore } from '../store'
 import { ASSET_CATALOG, assetSpec } from '@engine/assets'
 import { createActorMark, createCameraMark } from '@engine/schema'
 import { newId } from '@engine/ids'
-import { renderStillPngForTest } from '../export/exporter'
+import { exportShot, exportScene, renderStillPngForTest, type ExportOptions } from '../export/exporter'
+import { getProfile } from '@engine/profiles'
 import { getSceneManager } from '../export/scene-access'
 import type { AspectId, GaitId } from '@engine/types'
 import type { ChoreoKind, FormationId, RoutineSpec } from '@engine/choreography'
@@ -274,6 +275,23 @@ async function execute(action: string, params: Params): Promise<unknown> {
       s.clearCameraMarks()
       return { cleared: true }
 
+    case 'export_shot':
+    case 'export_scene': {
+      requireDoc()
+      const profileId = str(params, 'profileId') ?? 'seedance-2.5-marcos'
+      if (getProfile(profileId).id !== profileId) throw new Error('Unknown profileId.')
+      const raw = params.passes as Record<string, unknown> | undefined
+      const passes = { clean: raw?.clean !== false, depth: raw?.depth === true, normal: raw?.normal === true }
+      if (!Object.values(passes).some(Boolean)) throw new Error('Select at least one pass.')
+      if (action === 'export_scene' && !passes.clean) throw new Error('export_scene requires the clean pass for montage.')
+      const resolution = str(params, 'resolution') ?? 'auto'
+      if (!['auto', '720p', '1080p'].includes(resolution)) throw new Error('Invalid resolution.')
+      const opts: ExportOptions = { profileId, passes, labels: 'off', resolution: resolution as ExportOptions['resolution'] }
+      const result = await (action === 'export_scene' ? exportScene(opts) : exportShot(opts))
+      if (!result.ok) throw new Error(result.error)
+      return result
+    }
+
     case 'set_shot': {
       requireDoc()
       s.mutate('agent: set shot', (doc) => {
@@ -285,6 +303,10 @@ async function execute(action: string, params: Params): Promise<unknown> {
         const fps = flt(params, 'fps')
         const aspect = str(params, 'aspect') as AspectId | undefined
         if (name) shot.name = name
+        for (const key of ['references', 'sound', 'exclusions'] as const) {
+          const value = str(params, key)
+          if (value !== undefined) shot.promptSettings = { ...shot.promptSettings, [key]: value }
+        }
         // Never clamp marks on duration change — blocking is shared.
         if (duration !== undefined) shot.duration = Math.min(600, Math.max(0.5, duration))
         if (fps === 24 || fps === 25 || fps === 30) shot.fps = fps
@@ -315,6 +337,10 @@ async function execute(action: string, params: Params): Promise<unknown> {
     case 'apply_framing': {
       requireDoc()
       const kind = str(params, 'kind') as FramingKind | undefined
+      if (kind === 'MS' as string || kind === 'CU' as string) {
+        requireManager().autoFrame(kind as 'MS' | 'CU')
+        return { applied: kind }
+      }
       if (!kind || !['2S', 'OTS', 'REV', 'TOP', 'LOW', 'DUTCH'].includes(kind)) {
         throw new Error('kind must be one of 2S, OTS, REV, TOP, LOW, DUTCH.')
       }

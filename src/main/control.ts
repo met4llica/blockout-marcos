@@ -29,6 +29,7 @@ const CONTROL_CAPABILITIES = ['health', 'rpc', 'set_reference', 'motion-handoff-
 
 // Per-action timeouts: rendering/exporting legitimately take longer.
 function timeoutForAction(action: string): number {
+  if (action === 'export_scene') return 3_600_000
   if (action === 'export_shot') return 600_000
   if (action === 'screenshot') return 120_000
   return 30_000

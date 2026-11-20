@@ -166,3 +166,16 @@ From here the agent can `set_shot` the aspect/duration, drop `add_actor_mark`s t
 | Port conflicts | None to worry about — the control server binds a **random** localhost port each launch and advertises it via the discovery file. |
 
 The bridge and control server are localhost-only and token-gated; nothing is exposed off your machine.
+
+## Marcos scene packages
+
+`export_shot` and `export_scene` accept `profileId` (default `seedance-2.5-marcos`),
+`passes: {clean: true, depth: false, normal: false}` and `resolution` (`auto`, `720p`, `1080p`).
+They return `{ok: true, packagePath}` inside control `data`; errors are MCP errors.
+`export_scene` requires clean video and matching aspect/fps, exports every shot in order
+under a fresh package, writes `montaje.mp4`, `empalmes.jpg` (labelled last/first pairs),
+and `manifest.json`. Original selection and playhead are restored on success or failure.
+New shots default to 9:16; `apply_framing` also accepts `kind: MS` and `kind: CU`.
+`set_shot` accepts `references`, `sound`, `exclusions`: editable text persisted in the shot
+and used by the Marcos prompt. Each shot has `reference.mp4` for its @Video1 assignment.
+Example: `export_scene({profileId: "seedance-2.5-marcos", resolution: "1080p", passes: {clean: true}})`.

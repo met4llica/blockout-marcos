@@ -56,7 +56,7 @@ export function createShot(scene: Scene, name: string): Shot {
     name,
     duration: 5,
     fps: 24,
-    aspect: '16:9',
+    aspect: '9:16',
     blockingTakeId: scene.blocking[0]!.id,
     camera: {
       sensorId: 'super35',

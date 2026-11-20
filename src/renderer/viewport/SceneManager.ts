@@ -22,7 +22,6 @@ import { GAITS } from '@engine/gaits'
 import {
   frameSubject as frameSubjectMath,
   ASPECT_RATIOS,
-  horizontalFov,
   verticalFov
 } from '@engine/camera'
 import { entityHeight } from '@engine/assets'
@@ -1413,7 +1412,7 @@ export class SceneManager {
     s.setSelection({ kind: 'camera' })
   }
 
-  private autoFrame(size: Parameters<typeof frameSubjectMath>[0]): void {
+  autoFrame(size: Parameters<typeof frameSubjectMath>[0]): void {
     const s = this.currentState()
     // Frame the selected entity, or the first person in the scene.
     let subjectId: string | null = s.selection?.kind === 'entity' ? s.selection.entityId : null
@@ -1681,8 +1680,8 @@ export class SceneManager {
     }
     span += 1.6 // shoulder margin on both ends
     const tallest = Math.max(...subjects.map((sub) => sub.height))
-    const hfov = horizontalFov(sensor, lens)
     const vfov = verticalFov(sensor, lens, aspect)
+    const hfov = 2 * Math.atan(Math.tan(vfov / 2) * ASPECT_RATIOS[aspect])
     const dist = Math.max(
       span / 2 / Math.tan(hfov / 2),
       (tallest + 0.4) / 2 / Math.tan(vfov / 2),
@@ -1753,6 +1752,7 @@ export class SceneManager {
           scene.shots.find((x) => x.id === shotId) ?? scene.drafts?.find((x) => x.id === shotId)
         if (!shot) continue
         shot.camera.marks = marks
+        shot.camera.movePresetId = preset.id
         // Aim-lock moves stay glued to the subject even if marks are re-timed
         // or dragged; framed moves (whip pan, static pan) aim by their marks.
         if (preset.track) shot.camera.trackEntityId = subject.id

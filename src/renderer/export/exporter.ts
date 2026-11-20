@@ -24,6 +24,8 @@ export interface ExportOptions {
   passes: { clean: boolean; depth: boolean; normal: boolean }
   labels: 'on' | 'stillsOnly' | 'off'
   resolution?: ExportResolution
+  /** Internal destination for scene packages. */
+  packagePath?: string
 }
 
 export interface ExportResult {
@@ -63,6 +65,8 @@ export function exportDims(
   const height = evenDim(profile.exportWidth)
   return { width: evenDim(height * ratio), height }
 }
+
+let sceneExportRunning = false
 
 let exportCanvas: HTMLCanvasElement | null = null
 let exportRenderer: THREE.WebGLRenderer | null = null
@@ -253,14 +257,14 @@ export async function exportShot(opts: ExportOptions): Promise<ExportResult> {
           : 'viewport not ready'
     return { ok: false, error: `Cannot export: ${missing}.` }
   }
-  if (useStore.getState().exportProgress.running) {
+  if (useStore.getState().exportProgress.running || (sceneExportRunning && !opts.packagePath)) {
     return { ok: false, error: 'An export is already running.' }
   }
   const profile = getProfile(opts.profileId)
   const { width, height } = exportDims(profile, shot.aspect, opts.resolution ?? 'auto')
 
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')
-  const pkg = `${folder}/exports/${sanitize(scene.name)}/Shot-${sanitize(shot.name)}/export-${stamp}`
+  const pkg = opts.packagePath ?? `${folder}/exports/${sanitize(scene.name)}/Shot-${sanitize(shot.name)}/export-${stamp}`
 
   const passes: ('clean' | 'depth' | 'normal')[] = []
   if (opts.passes.clean) passes.push('clean')
@@ -285,7 +289,7 @@ export async function exportShot(opts: ExportOptions): Promise<ExportResult> {
       const suffix = pass === 'clean' ? 'reference' : pass
       const result = await renderPassToMp4(
         manager,
-        `${pkg}/${sanitize(shot.name)}_${suffix}.mp4`,
+        `${pkg}/${profile.id === 'seedance-2.5-marcos' && pass === 'clean' ? 'reference' : `${sanitize(shot.name)}_${suffix}`}.mp4`,
         pass,
         shot,
         width,
@@ -452,7 +456,7 @@ export async function exportAnimatic(
       if (originalShot) s.selectShot(originalShot)
       return { ok: false, error: res.error ?? 'shot export failed' }
     }
-    clips.push(`${res.packagePath}/${sanitize(shot.name)}_reference.mp4`)
+    clips.push(`${res.packagePath}/${profileId === 'seedance-2.5-marcos' ? 'reference' : `${sanitize(shot.name)}_reference`}.mp4`)
   }
   if (originalShot) s.selectShot(originalShot)
 
@@ -461,6 +465,64 @@ export async function exportAnimatic(
   if (!concat.ok) return { ok: false, error: concat.error }
   s.setExportProgress({ running: false, lastPackagePath: out })
   return { ok: true, packagePath: out }
+}
+
+/** Export a self-contained ordered scene package, preserving editor selection. */
+export async function exportScene(opts: ExportOptions): Promise<ExportResult> {
+  const s = useStore.getState(), scene = s.scene(), manager = getSceneManager()
+  if (!scene?.shots.length || !s.projectFolder || !manager) return { ok: false, error: 'No scene or viewport.' }
+  if (sceneExportRunning || s.exportProgress.running) return { ok: false, error: 'An export is already running.' }
+  if (!opts.passes.clean) return { ok: false, error: 'Scene montage requires clean video.' }
+  if (new Set(scene.shots.map((sh) => `${sh.aspect}@${sh.fps}`)).size !== 1) return { ok: false, error: 'All scene shots must have the same aspect and fps.' }
+  const root = `${s.projectFolder}/exports/${sanitize(scene.name)}/scene-${new Date().toISOString().replace(/[:.]/g, '-')}`
+  const originalShot = s.shotId, originalTime = s.time
+  const clips: string[] = [], entries: { name: string; folder: string; duration: number }[] = []
+  const sheet = document.createElement('canvas')
+  const cellW = 540, cellH = Math.round(cellW / ASPECT_RATIOS[scene.shots[0]!.aspect]), captionH = 40
+  sheet.width = cellW * 2
+  sheet.height = Math.max(1, scene.shots.length - 1) * (cellH + captionH)
+  const ctx = sheet.getContext('2d')!
+  ctx.fillStyle = '#171717'; ctx.fillRect(0, 0, sheet.width, sheet.height)
+  sceneExportRunning = true
+  try {
+    for (let i = 0; i < scene.shots.length; i++) {
+      const shot = scene.shots[i]!, folder = `${String(i + 1).padStart(2, '0')}-${sanitize(shot.name)}`
+      s.selectShot(shot.id); s.setTime(0)
+      await new Promise((r) => setTimeout(r, 50))
+      const res = await exportShot({ ...opts, packagePath: `${root}/${folder}` })
+      if (!res.ok) throw new Error(res.error)
+      const video = opts.profileId === 'seedance-2.5-marcos' ? 'reference.mp4' : `${sanitize(shot.name)}_reference.mp4`
+      clips.push(`${root}/${folder}/${video}`)
+      entries.push({ name: shot.name, folder, duration: shot.duration })
+      const { canvas, renderer } = getExportRenderer()
+      for (const edge of ['first', 'last'] as const) {
+        if ((edge === 'first' && i === 0) || (edge === 'last' && i === scene.shots.length - 1)) continue
+        const row = edge === 'last' ? i : i - 1, col = edge === 'last' ? 0 : 1
+        const t = edge === 'last' ? Math.max(0, shot.duration - 1 / shot.fps) : 0
+        manager.renderFrameAt(renderer, t, cellW, cellH, 'clean', { showLabels: false })
+        ctx.drawImage(canvas, col * cellW, row * (cellH + captionH), cellW, cellH)
+        ctx.fillStyle = '#ffffff'; ctx.font = '22px sans-serif'
+        ctx.fillText(`${shot.name} / ${edge} / ${t.toFixed(2)} s`, col * cellW + 12, row * (cellH + captionH) + cellH + 28)
+      }
+    }
+    const concat = await window.blockout.exportConcat(`${root}/montaje.mp4`, clips)
+    if (!concat.ok) throw new Error(concat.error)
+    if (scene.shots.length === 1) {
+      ctx.fillStyle = '#ffffff'; ctx.font = '22px sans-serif'; ctx.fillText('One shot: no cuts.', 20, 40)
+    }
+    const blob = await new Promise<Blob | null>((r) => sheet.toBlob(r, 'image/jpeg', 0.93))
+    if (!blob) throw new Error('Cut sheet encoding failed.')
+    await window.blockout.exportWriteFile(`${root}/empalmes.jpg`, await blob.arrayBuffer())
+    await window.blockout.exportWriteFile(`${root}/manifest.json`, JSON.stringify({ scene: scene.name, shots: entries }, null, 2))
+    s.setExportProgress({ lastPackagePath: root })
+    return { ok: true, packagePath: root }
+  } catch (e) {
+    return { ok: false, packagePath: root, error: e instanceof Error ? e.message : String(e) }
+  } finally {
+    if (originalShot) s.selectShot(originalShot)
+    s.setTime(originalTime)
+    sceneExportRunning = false
+  }
 }
 
 /** Contact sheet: first frame of every shot in a grid PNG. */

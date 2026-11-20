@@ -42,6 +42,15 @@ const PROTOCOL_VERSION = '2024-11-05'
 // Each tool name maps to a control action of the SAME name; the tool's input
 // object is passed through verbatim as that action's params.
 const TOOLS = [
+  ...['export_shot', 'export_scene'].map((name) => ({
+    name,
+    description: name === 'export_scene' ? 'Export every shot in order, montage and labelled cut comparisons. Returns packagePath. Requires clean pass; uniform aspect/fps.' : 'Export active shot and return packagePath.',
+    inputSchema: { type: 'object', properties: {
+      profileId: { type: 'string', default: 'seedance-2.5-marcos' },
+      resolution: { type: 'string', enum: ['auto', '720p', '1080p'] },
+      passes: { type: 'object', properties: { clean: { type: 'boolean' }, depth: { type: 'boolean' }, normal: { type: 'boolean' } }, additionalProperties: false }
+    } }
+  })),
   {
     name: 'get_state',
     description:
@@ -159,6 +168,9 @@ const TOOLS = [
       properties: {
         name: { type: 'string', description: 'Shot name.' },
         duration: { type: 'number', description: 'Shot duration in seconds.' },
+        references: { type: 'string', description: 'Editable @Image reference assignments saved on the shot.' },
+        sound: { type: 'string', description: 'Sound instructions saved on the shot.' },
+        exclusions: { type: 'string', description: 'Text after No, saved on the shot.' },
         aspect: { type: 'string', description: 'Aspect ratio, e.g. "16:9", "9:16", "2.39:1".' },
         fps: { type: 'number', description: 'Frames per second.' }
       },
@@ -183,7 +195,7 @@ const TOOLS = [
       properties: {
         kind: {
           type: 'string',
-          enum: ['2S', 'OTS', 'REV', 'TOP', 'LOW', 'DUTCH'],
+          enum: ['MS', 'CU', '2S', 'OTS', 'REV', 'TOP', 'LOW', 'DUTCH'],
           description: 'Framing preset.'
         }
       },

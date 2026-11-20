@@ -1,0 +1,33 @@
+import { describe, it, expect } from 'vitest'
+import { createScene, createEntity, createActorMark, createCameraMark, serializeProject, parseProject, createProject } from '@engine/schema'
+import { generatePrompt } from '@engine/prompt'
+import { getProfile } from '@engine/profiles'
+import { frameSubject, verticalFov } from '@engine/camera'
+
+describe('Marcos mark-derived prompt', () => {
+  it('uses real segment times, preset names, actor verbs and final evaluated state', () => {
+    const scene = createScene(1), shot = scene.shots[0]!
+    const actor = createEntity('person.man', 'Actor', { x: 0, y: 0, z: 0 })
+    actor.label = { text: 'MARCOS', color: '#c8181c' }; scene.entities.push(actor)
+    scene.blocking[0]!.tracks.push({ entityId: actor.id, marks: [createActorMark({ x: 0, y: 0, z: 0 }, 0, 'walk'), createActorMark({ x: 0, y: 0, z: -3 }, 3, 'walk')] })
+    shot.camera.movePresetId = 'orbit-90-right'
+    shot.camera.marks = [createCameraMark({ x: 0, y: 1.5, z: 3 }, 0, 0, 0, 35), createCameraMark({ x: 3, y: 1.5, z: 0 }, 2, 0, 0, 50)]
+    shot.promptSettings = { sound: 'Street ambience.', exclusions: 'dialogue or music.', references: '@Image1 = identity.png: face only.' }
+    const prompt = generatePrompt(scene, shot, getProfile('seedance-2.5-marcos'))
+    for (const text of ['0.0-2.0 s |', '2.0-3.0 s |', '3.0-5.0 s |', 'Orbit', '35mm to 50mm', 'MARCOS walks', 'End state: at (0.00, 0.00, -3.00) m', '@Video1 = reference.mp4', '@Image1 = identity.png', 'Street ambience.', 'No dialogue or music.']) expect(prompt).toContain(text)
+    expect(prompt).not.toContain('Cinematic')
+  })
+  it('handles empty/static shots and persists editable settings through project roundtrip', () => {
+    const doc = createProject('Test'), scene = doc.scenes[0]!, shot = scene.shots[0]!
+    shot.promptSettings = { sound: 'Wind', exclusions: 'text' }
+    const parsed = parseProject(serializeProject(doc))
+    expect(parsed.doc!.scenes[0]!.shots[0]!.promptSettings).toEqual(shot.promptSettings)
+    expect(shot.aspect).toBe('9:16')
+    expect(generatePrompt(scene, shot, getProfile('seedance-2.5-marcos'))).toContain('0.0-5.0 s |')
+  })
+  it.each(['MS', 'CU'] as const)('%s fills the intended vertical frame fraction', (size) => {
+    const result = frameSubject(size, 1.8, 'super35', 35, '9:16')
+    const visible = 2 * result.distance * Math.tan(verticalFov('super35', 35, '9:16') / 2)
+    expect(1.8 * (size === 'MS' ? 0.45 : 0.18) / visible).toBeCloseTo(size === 'MS' ? 0.92 : 0.9)
+  })
+})

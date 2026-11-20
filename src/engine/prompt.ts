@@ -9,6 +9,7 @@
  */
 
 import { assetSpec } from './assets'
+import { generateMarcosPrompt } from './prompt-marcos'
 import type { GeneratorProfile } from './profiles'
 import type { LightingPresetId, Scene, Shot } from './types'
 
@@ -25,6 +26,7 @@ const LIGHTING_WORDS: Record<LightingPresetId, string> = {
 }
 
 export function generatePrompt(scene: Scene, shot: Shot, profile: GeneratorProfile): string {
+  if (profile.id === 'seedance-2.5-marcos') return generateMarcosPrompt(scene, shot)
   const lines: string[] = []
   const marks = [...shot.camera.marks].sort((a, b) => a.time - b.time)
   const lens = Math.round(marks[0]?.focalLength ?? 35)
