@@ -20,12 +20,24 @@ export function screenDescription(scene: Scene, shot: Shot, state: ShotState): s
     const visible = 2*Math.max(0.01,depth)*Math.tan(cam.vfov/2)/h
     const size = visible>1.5?'wide':visible>1.05?'full':visible>0.48?'medium':visible>0.32?'medium close-up':visible>0.17?'close-up':'extreme close-up'
     const angle = cam.position.y-e.position.y<0.3?'ground-level':cam.tilt>0.18?'low-angle':cam.tilt< -0.18?'high-angle':'eye-level'
-    const delta = Math.atan2(cam.position.x-e.position.x,cam.position.z-e.position.z)-e.heading-Math.PI
-    const facing = Math.cos(delta)>0.65?'facing the camera':Math.cos(delta)< -0.65?'seen from behind':'in three-quarter/profile view'
+    const facing = facingDescription(cam, e)
     const position = depth<=0?'outside the frame behind the camera':Math.abs(x)>1||Math.abs(y)>1?'partially outside the frame':`${x< -0.33?'left third':x>0.33?'right third':'center'}${y< -0.33?', lower third':y>0.33?', upper third':''}`
     const pose = e.gait === 'stand' ? 'standing' : e.gait === 'walk' ? 'walking' : e.gait === 'run' ? 'running' : e.gait === 'jog' ? 'jogging' : e.gait
-    return `${size} ${angle} view with a ${cam.focalLength.toFixed(0)}mm lens. ${entity.label?.text || entity.name} is ${pose}, ${facing}, at the ${position}${e.joints?', in the marked pose':''}.`
+    return `${size.charAt(0).toUpperCase()+size.slice(1)} ${angle} view with a ${cam.focalLength.toFixed(0)}mm lens. ${entity.label?.text || entity.name} is ${pose}, ${facing}, at the ${position}${e.joints?', in the marked pose':''}.`
   }).join(' ')
+}
+/** Subject orientation relative to the lens, in words a video model can follow. */
+export function facingDescription(cam: ShotState['camera'], e: ShotState['entities'][number]): string {
+  const raw = Math.atan2(cam.position.x-e.position.x,cam.position.z-e.position.z)-e.heading-Math.PI
+  const deg = Math.abs(Math.atan2(Math.sin(raw),Math.cos(raw)))*180/Math.PI
+  // Subject forward is (-sin h, -cos h); camera right is (cos pan, -sin pan).
+  const fx = -Math.sin(e.heading), fz = -Math.cos(e.heading)
+  const side = Math.cos(cam.pan)*fx-Math.sin(cam.pan)*fz > 0 ? 'frame right' : 'frame left'
+  if (deg < 20) return 'facing the camera'
+  if (deg < 65) return `in a front three-quarter view, turned toward ${side}`
+  if (deg < 115) return `in profile, facing ${side}`
+  if (deg < 160) return `in a rear three-quarter view, turned toward ${side}`
+  return 'seen from behind'
 }
 export function locationLight(scene: Scene): string {
   const locations = scene.entities.filter(e => assetSpec(e.assetId).category === 'environment').map(e=>e.label?.text||e.name)

@@ -41,7 +41,12 @@ export function generateMarcosPrompt(scene: Scene, shot: Shot): string {
       let sweep=0;for(let i=1;i<samples.length;i++)sweep+=Math.atan2(Math.sin(samples[i]!-samples[i-1]!),Math.cos(samples[i]!-samples[i-1]!))
       movement=`The camera orbits ${Math.round(Math.abs(sweep)*180/Math.PI)}\u00b0 ${sweep<0?'right':'left'} around ${subjects[0].label?.text||subjects[0].name}${Math.hypot(ea.position.x-eb.position.x,ea.position.z-eb.position.z)>0.01?', following the walking subject':''}`
     }
-    lines.push(`${start.toFixed(1)}-${end.toFixed(1)} s | ${moving?'Camera movement':turn?'Reframe':'Hold'}`,`${screenDescription(scene,shot,a)} ${movement}${Math.abs(a.camera.focalLength-b.camera.focalLength)>0.1?`, changing from ${a.camera.focalLength.toFixed(0)}mm to ${b.camera.focalLength.toFixed(0)}mm`:''}. End with ${screenDescription(scene,shot,b)}`)
+    const lead=subjects[0], leadState=lead&&a.entities.find(e=>e.entityId===lead.id), leadEnd=lead&&b.entities.find(e=>e.entityId===lead.id)
+    const leadMoves=!!(leadState&&leadEnd&&Math.hypot(leadState.position.x-leadEnd.position.x,leadState.position.z-leadEnd.position.z)>0.01)
+    const beat=[moving&&preset?preset.name:moving?'Moving camera':turn?'Reframe':'Locked-off',lead?`${lead.label?.text||lead.name} ${leadMoves?(leadState!.gait==='run'?'runs':'walks'):'holds'}`:''].filter(Boolean).join(' / ')
+    const startText=screenDescription(scene,shot,a), endText=screenDescription(scene,shot,b)
+    const ending=endText===startText?'The framing and the screen position of the subject stay the same until the end.':`End on: ${endText}`
+    lines.push(`${start.toFixed(1)}-${end.toFixed(1)} s | ${beat}`,`Start on: ${startText} ${movement}${Math.abs(a.camera.focalLength-b.camera.focalLength)>0.1?`, changing from ${a.camera.focalLength.toFixed(0)}mm to ${b.camera.focalLength.toFixed(0)}mm`:''}. ${ending}`)
   }
   const exclusions=shot.promptSettings?.exclusions||'[EDIT: unwanted people, objects, text and effects].'
   const sound=shot.promptSettings?.sound?.trim() || shot.reel?.ambience || scene.reel?.ambience || '[EDIT: ambient sound.]'
