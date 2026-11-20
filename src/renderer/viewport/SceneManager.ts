@@ -18,6 +18,7 @@ import { ViewHelper } from 'three/examples/jsm/helpers/ViewHelper.js'
 import { DropInViewer, SceneFormat } from '@mkkellogg/gaussian-splats-3d'
 import { ShotEvaluator } from '@engine/evaluate'
 import { newId } from '@engine/ids'
+import { createCameraMark } from '@engine/schema'
 import { GAITS } from '@engine/gaits'
 import {
   frameSubject as frameSubjectMath,
@@ -1456,6 +1457,29 @@ export class SceneManager {
       delete sh.camera.trackHeight
       delete sh.camera.movePresetId
     })
+    // For an initial portrait framing, follow existing blocking instead of letting
+    // a walking performer cross the lens. Preserve authored multi-mark cameras.
+    const actorTrack = this.docScene!.blocking.find(b => b.id === this.shot!.blockingTakeId)?.tracks.find(t => t.entityId === subjectId)
+    if (this.shot.aspect === '9:16' && this.shot.camera.marks.length <= 1 && (actorTrack?.marks.length ?? 0) > 1) {
+      const duration = this.shot.duration
+      const times = [...new Set([0, duration, ...actorTrack!.marks.flatMap(m => [m.time, m.time + m.hold])])].filter(t => t >= 0 && t <= duration).sort((a,b) => a-b)
+      const evaluator = this.evaluator
+      const marks = times.map(t => {
+        const subject = evaluator.evaluate(t).entities.find(e => e.entityId === subjectId)!
+        const m = createCameraMark({ x: subject.position.x + px-es.position.x, y: subject.position.y + targetHeight, z: subject.position.z + pz-es.position.z }, t, pan, tilt, lens)
+        const source = actorTrack!.marks.find(a => Math.abs(a.time-t)<0.001)
+        if(source) { m.easeIn=source.easeIn; m.easeOut=source.easeOut; m.hold=source.hold }
+        return m
+      })
+      s.mutate('frame moving portrait subject', doc => {
+        const sh = doc.scenes.flatMap(sc => [...sc.shots, ...(sc.drafts ?? [])]).find(sh => sh.id === this.shot!.id)!
+        sh.camera.marks = marks
+        sh.camera.trackEntityId = subjectId!
+        sh.camera.trackHeight = targetHeight
+      })
+      s.setSelection({ kind: 'camera' })
+      return
+    }
     const mark = this.activeCameraMark()
     if (!mark) {
       s.dropCameraMark({ x: px, y: py, z: pz }, pan, tilt, lens)
@@ -1642,7 +1666,7 @@ export class SceneManager {
       let span = 3
       for (const sub of subjects) span = Math.max(span, mid.distanceTo(sub.pos) * 2 + 2)
       const vfov = verticalFov(sensor, lens, aspect)
-      const h = Math.max(4, span / 2 / Math.tan(vfov / 2) + 1)
+      const h = Math.max(4, span / 2 / (Math.tan(vfov / 2) * Math.min(1, ASPECT_RATIOS[aspect])) + 1)
       const pos = new THREE.Vector3(mid.x, mid.y + h, mid.z + 0.01)
       this.writeCameraPose('overhead', pos, camState.pan, -Math.PI / 2 + 0.001)
       return
@@ -1652,13 +1676,13 @@ export class SceneManager {
       // Low angle: knee height, looking up at the primary subject's head.
       const toCam = camPos.clone().sub(primary.pos).setY(0)
       if (toCam.lengthSq() < 1e-4) toCam.set(0, 0, 1)
-      const dist = THREE.MathUtils.clamp(toCam.length(), 1.6, 4)
+      const dist = aspect === '9:16' ? frameSubjectMath('FS', primary.height * 1.08, sensor, lens, aspect).distance : THREE.MathUtils.clamp(toCam.length(), 1.6, 4)
       toCam.normalize()
       const pos = primary.pos
         .clone()
         .add(toCam.multiplyScalar(dist))
         .setY(primary.pos.y + 0.35)
-      const look = primary.pos.clone().setY(primary.pos.y + primary.height * 0.95)
+      const look = primary.pos.clone().setY(primary.pos.y + primary.height * (aspect === '9:16' ? 0.55 : 0.95))
       const { pan, tilt } = this.panTiltToward(pos, look)
       this.writeCameraPose('low angle', pos, pan, tilt)
       return

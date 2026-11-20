@@ -18,7 +18,7 @@ export function screenDescription(scene: Scene, shot: Shot, state: ShotState): s
     const x = (cp*dx-sp*dz)/Math.max(0.01,depth)/Math.tan(cam.vfov/2)/ASPECT_RATIOS[shot.aspect]
     const y = (dy*ct-forward*st)/Math.max(0.01,depth)/Math.tan(cam.vfov/2)
     const visible = 2*Math.max(0.01,depth)*Math.tan(cam.vfov/2)/h
-    const size = visible>1.5?'wide':visible>1.05?'full':visible>0.5?'medium':visible>0.32?'medium close-up':visible>0.17?'close-up':'extreme close-up'
+    const size = visible>1.5?'wide':visible>1.05?'full':visible>0.48?'medium':visible>0.32?'medium close-up':visible>0.17?'close-up':'extreme close-up'
     const angle = cam.position.y-e.position.y<0.3?'ground-level':cam.tilt>0.18?'low-angle':cam.tilt< -0.18?'high-angle':'eye-level'
     const delta = Math.atan2(cam.position.x-e.position.x,cam.position.z-e.position.z)-e.heading-Math.PI
     const facing = Math.cos(delta)>0.65?'facing the camera':Math.cos(delta)< -0.65?'seen from behind':'in three-quarter/profile view'
@@ -30,6 +30,6 @@ export function screenDescription(scene: Scene, shot: Shot, state: ShotState): s
 export function locationLight(scene: Scene): string {
   const locations = scene.entities.filter(e => assetSpec(e.assetId).category === 'environment').map(e=>e.label?.text||e.name)
   const lighting = scene.environment.lighting
-  const time = /golden/i.test(lighting)?'warm late-afternoon golden-hour light':/blue/i.test(lighting)?'cool twilight':/night/i.test(lighting)?'night lighting':'natural daylight'
+  const time = lighting==='interiorWarm'?'warm practical interior lighting':lighting==='interiorCool'?'cool interior lighting':lighting==='club'?'colored nightclub lighting':/golden/i.test(lighting)?'warm late-afternoon golden-hour light':/blue/i.test(lighting)?'cool twilight':/night/i.test(lighting)?'night lighting':'natural daylight'
   return `Location: ${locations.join(', ') || 'the set in the assigned location reference'}. Lighting: ${time}${scene.environment.fog>0?', with atmospheric haze':''}.`
 }

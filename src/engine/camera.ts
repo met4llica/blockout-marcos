@@ -92,13 +92,18 @@ export function frameSubject(
   focalLength: number,
   aspect: AspectId
 ): FramingResult {
-  const spec = SHOT_SIZES[size]
+  const base = SHOT_SIZES[size]
+  // Procedural people extend above their catalog height (neck + pelvis offsets).
+  // Portrait close-ups also need room for the head's nearer surface.
+  const portrait = aspect === '9:16'
+  const spec = portrait && size === 'CU' ? { ...base, visibleFraction: 0.28, fillFraction: 0.84 }
+    : portrait && size === 'MS' ? { ...base, visibleFraction: 0.55, fillFraction: 0.86 } : base
   const vfov = verticalFov(sensorId, focalLength, aspect)
   const visibleHeight = subjectHeight * spec.visibleFraction
   const frameHeightAtSubject = visibleHeight / spec.fillFraction
   const distance = frameHeightAtSubject / (2 * Math.tan(vfov / 2))
   // Aim at the vertical center of the visible region (top of head down).
-  const targetHeight = subjectHeight - visibleHeight / 2
+  const targetHeight = subjectHeight * (portrait ? 1.08 : 1) - visibleHeight / 2
   return { distance, targetHeight }
 }
 

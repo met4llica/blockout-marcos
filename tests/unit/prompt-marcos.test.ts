@@ -29,7 +29,7 @@ describe('Marcos mark-derived prompt', () => {
   it.each(['MS', 'CU'] as const)('%s fills the intended vertical frame fraction', (size) => {
     const result = frameSubject(size, 1.8, 'super35', 35, '9:16')
     const visible = 2 * result.distance * Math.tan(verticalFov('super35', 35, '9:16') / 2)
-    expect(1.8 * (size === 'MS' ? 0.45 : 0.18) / visible).toBeCloseTo(size === 'MS' ? 0.92 : 0.9)
+    expect(1.8 * (size === 'MS' ? 0.55 : 0.28) / visible).toBeCloseTo(size === 'MS' ? 0.86 : 0.84)
   })
 })
 
@@ -65,4 +65,12 @@ it('preserves a portrait orbit radius and explicit tracked framing through save/
  shot.camera.marks=marks.map((m,i)=>({...m,id:String(i)}));shot.camera.trackEntityId=actor.id;shot.camera.trackHeight=framed.targetHeight
  const loaded=parseProject(serializeProject(doc)).doc!.scenes[0]!
  expect(new ShotEvaluator(loaded,loaded.shots[0]!).evaluate(0).camera.tilt).toBeCloseTo(0)
+})
+
+it('keeps the actual procedural head top within portrait framing at the nearer head surface', () => {
+ for (const size of ['MS','CU'] as const) {
+   const h=1.78,frame=frameSubject(size,h,'super35',35,'9:16')
+   const half=(frame.distance-0.12)*Math.tan(verticalFov('super35',35,'9:16')/2)
+   expect((h*1.08-frame.targetHeight)/half).toBeLessThan(1)
+ }
 })
