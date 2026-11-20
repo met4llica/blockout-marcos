@@ -162,8 +162,8 @@ test('exports a real package: video + stills + prompt + metadata', async () => {
   const stream = probe.streams.find((s: any) => s.codec_type === 'video')
   expect(Number(probe.format.duration)).toBeGreaterThan(4.7)
   expect(Number(probe.format.duration)).toBeLessThan(5.3)
-  expect(stream.width).toBe(1920)
-  expect(stream.height).toBe(1080)
+  expect(stream.width).toBe(1080)
+  expect(stream.height).toBe(1920)
   expect(stream.avg_frame_rate).toBe('24/1')
   expect(Number(stream.nb_frames)).toBeGreaterThanOrEqual(119)
 
