@@ -34,7 +34,7 @@ export function generateMarcosPrompt(scene: Scene, shot: Shot): string {
   for(const {start,end,key} of segments){
     const a=evaluator.evaluate(start),b=evaluator.evaluate(end)
     const moving=key.startsWith('travel'),turn=key.startsWith('pan')
-    let movement=moving?'The camera travels smoothly along the reference path':turn?'The camera pans to follow the action':'Locked-off camera'
+    let movement:string=moving?'The camera travels smoothly along the reference path':turn?'The camera pans to follow the action':'Locked-off camera'
     if(moving&&preset?.category==='orbit & arc'&&subjects[0]){
       const id=subjects[0].id,ea=a.entities.find(e=>e.entityId===id)!,eb=b.entities.find(e=>e.entityId===id)!
       const samples=Array.from({length:25},(_,i)=>{const s=evaluator.evaluate(start+(end-start)*i/24),e=s.entities.find(e=>e.entityId===id)!;return Math.atan2(s.camera.position.x-e.position.x,s.camera.position.z-e.position.z)})
@@ -45,6 +45,10 @@ export function generateMarcosPrompt(scene: Scene, shot: Shot): string {
     const leadMoves=!!(leadState&&leadEnd&&Math.hypot(leadState.position.x-leadEnd.position.x,leadState.position.z-leadEnd.position.z)>0.01)
     const beat=[moving&&preset?preset.name:moving?'Moving camera':turn?'Reframe':'Locked-off',lead?`${lead.label?.text||lead.name} ${leadMoves?(leadState!.gait==='run'?'runs':'walks'):'holds'}`:''].filter(Boolean).join(' / ')
     const startText=screenDescription(scene,shot,a), endText=screenDescription(scene,shot,b)
+    if(moving&&leadMoves&&endText===startText&&!(preset?.category==='orbit & arc')){
+      const name=lead!.label?.text||lead!.name, pull=/facing the camera/.test(startText)
+      movement=pull?`The camera pulls back ahead of ${name} at the same pace, a tracking shot that keeps the framing constant`:`The camera tracks alongside ${name} at the same pace, keeping the framing constant`
+    }
     const ending=endText===startText?'The framing and the screen position of the subject stay the same until the end.':`End on: ${endText}`
     lines.push(`${start.toFixed(1)}-${end.toFixed(1)} s | ${beat}`,`Start on: ${startText} ${movement}${Math.abs(a.camera.focalLength-b.camera.focalLength)>0.1?`, changing from ${a.camera.focalLength.toFixed(0)}mm to ${b.camera.focalLength.toFixed(0)}mm`:''}. ${ending}`)
   }
