@@ -183,6 +183,7 @@ export interface ShotCamera {
    * subject when no mark sets a focusDistance.
    */
   trackEntityId?: string
+  trackHeight?: number
   movePresetId?: string
   marks: CameraMark[]
 }

@@ -1,0 +1,35 @@
+import { assetSpec, entityHeight } from './assets'
+import { ASPECT_RATIOS } from './camera'
+import type { Entity, Scene, Shot, ShotState } from './types'
+
+export function promptSubjects(scene: Scene, shot: Shot): Entity[] {
+  const tracks = scene.blocking.find(b => b.id === shot.blockingTakeId)?.tracks ?? []
+  return scene.entities.filter(e => assetSpec(e.assetId).category === 'people' || e.label || tracks.some(t => t.entityId === e.id))
+}
+export function screenDescription(scene: Scene, shot: Shot, state: ShotState): string {
+  const cam = state.camera, cp = Math.cos(cam.pan), sp = Math.sin(cam.pan), ct = Math.cos(cam.tilt), st = Math.sin(cam.tilt)
+  const subjects = promptSubjects(scene, shot)
+  if (!subjects.length) return `Wide establishing view with a ${cam.focalLength.toFixed(0)}mm lens; empty set.`
+  return subjects.map(entity => {
+    const e = state.entities.find(s => s.entityId === entity.id)!
+    const h = entityHeight(entity.assetId, entity.transform.scale, entity.params)
+    const dx = e.position.x-cam.position.x, dz = e.position.z-cam.position.z, dy = e.position.y+h*0.8-cam.position.y
+    const forward = -sp*dx-cp*dz, depth = forward*ct+dy*st
+    const x = (cp*dx-sp*dz)/Math.max(0.01,depth)/Math.tan(cam.vfov/2)/ASPECT_RATIOS[shot.aspect]
+    const y = (dy*ct-forward*st)/Math.max(0.01,depth)/Math.tan(cam.vfov/2)
+    const visible = 2*Math.max(0.01,depth)*Math.tan(cam.vfov/2)/h
+    const size = visible>1.5?'wide':visible>1.05?'full':visible>0.5?'medium':visible>0.32?'medium close-up':visible>0.17?'close-up':'extreme close-up'
+    const angle = cam.position.y-e.position.y<0.3?'ground-level':cam.tilt>0.18?'low-angle':cam.tilt< -0.18?'high-angle':'eye-level'
+    const delta = Math.atan2(cam.position.x-e.position.x,cam.position.z-e.position.z)-e.heading-Math.PI
+    const facing = Math.cos(delta)>0.65?'facing the camera':Math.cos(delta)< -0.65?'seen from behind':'in three-quarter/profile view'
+    const position = depth<=0?'outside the frame behind the camera':Math.abs(x)>1||Math.abs(y)>1?'partially outside the frame':`${x< -0.33?'left third':x>0.33?'right third':'center'}${y< -0.33?', lower third':y>0.33?', upper third':''}`
+    const pose = e.gait === 'stand' ? 'standing' : e.gait === 'walk' ? 'walking' : e.gait === 'run' ? 'running' : e.gait === 'jog' ? 'jogging' : e.gait
+    return `${size} ${angle} view with a ${cam.focalLength.toFixed(0)}mm lens. ${entity.label?.text || entity.name} is ${pose}, ${facing}, at the ${position}${e.joints?', in the marked pose':''}.`
+  }).join(' ')
+}
+export function locationLight(scene: Scene): string {
+  const locations = scene.entities.filter(e => assetSpec(e.assetId).category === 'environment').map(e=>e.label?.text||e.name)
+  const lighting = scene.environment.lighting
+  const time = /golden/i.test(lighting)?'warm late-afternoon golden-hour light':/blue/i.test(lighting)?'cool twilight':/night/i.test(lighting)?'night lighting':'natural daylight'
+  return `Location: ${locations.join(', ') || 'the set in the assigned location reference'}. Lighting: ${time}${scene.environment.fog>0?', with atmospheric haze':''}.`
+}

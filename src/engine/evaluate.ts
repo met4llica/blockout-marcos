@@ -460,7 +460,7 @@ export class ShotEvaluator {
       const subject = entities.find((e) => e.entityId === cam.trackEntityId)
       const docEntity = this.scene.entities.find((e) => e.id === cam.trackEntityId)
       if (subject && docEntity) {
-        const aimUp = entityHeight(docEntity.assetId, docEntity.transform.scale, docEntity.params) * 0.8
+        const aimUp = cam.trackHeight ?? entityHeight(docEntity.assetId, docEntity.transform.scale, docEntity.params) * 0.8
         const dx = subject.position.x - position.x
         const dy = subject.position.y + aimUp - position.y
         const dz = subject.position.z - position.z

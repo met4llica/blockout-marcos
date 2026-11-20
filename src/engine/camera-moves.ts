@@ -38,6 +38,7 @@ export interface CameraMoveContext {
   /** Live camera state at t=0 — presets should START near this where sensible. */
   camera: { x: number; y: number; z: number; pan: number; tilt: number; focalLength: number }
   duration: number
+  preserveFraming?: boolean
 }
 
 export interface CameraMarkSpec {
@@ -332,7 +333,7 @@ function orbit(
   const cam: P3 = { x: ctx.camera.x, y: ctx.camera.y, z: ctx.camera.z }
   const s0 = ctx.subjectAt(0)
   const center0 = { x: s0.x, y: s0.y, z: s0.z }
-  const radius0 = Math.max(planarDist(cam, center0), 2)
+  const radius0 = Math.max(planarDist(cam, center0), ctx.preserveFraming ? 0.5 : 2)
   const startAz = headingOf({ x: cam.x - center0.x, y: 0, z: cam.z - center0.z })
   const camY = ctx.camera.y
   const airborne = isAirborne(ctx)
@@ -1151,7 +1152,7 @@ function orbitAt(
   const cam: P3 = { x: ctx.camera.x, y: ctx.camera.y, z: ctx.camera.z }
   const s0 = ctx.subjectAt(0)
   const center0 = { x: s0.x, y: s0.y, z: s0.z }
-  const radius0 = Math.max(planarDist(cam, center0), 2)
+  const radius0 = Math.max(planarDist(cam, center0), ctx.preserveFraming ? 0.5 : 2)
   const startAz = headingOf({ x: cam.x - center0.x, y: 0, z: cam.z - center0.z })
   const camY = ctx.camera.y
   const airborne = isAirborne(ctx)
@@ -1212,7 +1213,7 @@ function spiral(
   const cam: P3 = { x: ctx.camera.x, y: ctx.camera.y, z: ctx.camera.z }
   const s0 = ctx.subjectAt(0)
   const center0 = { x: s0.x, y: s0.y, z: s0.z }
-  const radius0 = Math.max(planarDist(cam, center0), 2)
+  const radius0 = Math.max(planarDist(cam, center0), ctx.preserveFraming ? 0.5 : 2)
   const startAz = headingOf({ x: cam.x - center0.x, y: 0, z: cam.z - center0.z })
   const camY = ctx.camera.y
   const yEnd = endY(camY, s0)

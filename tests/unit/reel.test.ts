@@ -29,13 +29,13 @@ it('assigns selected continuity references sequentially and preserves them',asyn
 it('roundtrips active variants and pairs only adjacent shots',async()=>{
  const {activeVariant,splicePair}=await import('@engine/reel')
  const doc=createProject('variants'),scene=doc.scenes[0]!,first=scene.shots[0]!
- const second={...first,id:'second',variants:[{id:'v1',name:'Generated',path:'assets/clip.mp4'}],activeVariantId:'v1',spliceNotes:'Match hands'}
+ const second={...first,id:'second',variants:[{id:'v1',name:'Generated',path:'assets\\clip.mp4'}],activeVariantId:'v1',spliceNotes:'Match hands'}
  scene.shots.push(second)
  expect(splicePair(scene,first)).toBeNull()
  expect(splicePair(scene,second)).toEqual([first,second])
- expect(activeVariant(second)?.path).toBe('assets/clip.mp4')
+ expect(activeVariant(second)?.path).toBe('assets\\clip.mp4')
  expect(activeVariant({...second,activeVariantId:'missing'})).toBeUndefined()
- expect(parseProject(serializeProject(doc)).doc!.scenes[0]!.shots[1]).toEqual(second)
+ expect(parseProject(serializeProject(doc)).doc!.scenes[0]!.shots[1]).toEqual({...second,variants:[{...second.variants[0],path:'assets/clip.mp4'}]})
 })
 
 it('describes both actual frame times, subjects, lens and lighting for still guides',async()=>{
@@ -47,6 +47,6 @@ it('describes both actual frame times, subjects, lens and lighting for still gui
  expect(prompt).toContain('LAST FRAME - guia_ultimo_cuadro.png')
  expect(prompt).toContain('At 1.958 s: 9:16 frame')
  expect(prompt).toContain('35mm lens')
- expect(prompt).toContain('Lighting: day')
- expect(prompt).toContain('Subjects: empty set')
+ expect(prompt).toContain('Lighting: natural daylight')
+ expect(prompt).toContain('empty set')
 })

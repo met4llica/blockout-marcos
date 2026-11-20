@@ -207,7 +207,9 @@ function normalizeProjectPaths(doc: ProjectDoc): ProjectDoc {
         )
       }
     }
+    for (const card of scene.continuity ?? []) card.images = card.images.map(path => requirePortableProjectPath(path, 'continuity.images'))
     for (const [shotIndex, shot] of [...scene.shots, ...(scene.drafts ?? [])].entries()) {
+      for (const variant of shot.variants ?? []) variant.path = requirePortableProjectPath(variant.path, 'variants.path')
       if (shot.referenceVideo) {
         shot.referenceVideo.path = requirePortableProjectPath(
           shot.referenceVideo.path,
