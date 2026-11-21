@@ -1,0 +1,185 @@
+import { markDepartureTime, ShotEvaluator } from './evaluate'
+import { MOTION_PRESETS } from './motions'
+import type { ActorMark, Entity, EntityState, MarkBase, Scene, Shot, ShotState, V3 } from './types'
+
+type Follow = 'front' | 'behind' | 'side'
+type CameraBeat = {
+  travel?: V3
+  turn?: V3
+  zoom: number
+  orbit: number
+  follow?: Follow
+}
+type ActorBeat = {
+  travel?: V3
+  gait?: EntityState['gait']
+  turn: number
+  pose: boolean
+  motion?: string
+}
+type Beat = { start: number; end: number; camera: CameraBeat; actors: ActorBeat[] }
+const MOTION_NAMES = new Map(MOTION_PRESETS.map(preset => [preset.id, preset.name]))
+
+const angleDelta = (a: number, b: number): number => Math.atan2(Math.sin(b - a), Math.cos(b - a))
+const difference = (a: V3, b: V3): V3 => ({ x: b.x - a.x, y: b.y - a.y, z: b.z - a.z })
+const length = ({ x, y, z }: V3): number => Math.hypot(x, y, z)
+const dot = (a: V3, b: V3): number => a.x * b.x + a.y * b.y + a.z * b.z
+const direction = (a: V3, b: V3): number => dot(a, b) / (length(a) * length(b))
+const horizontal = (value: V3): V3 => ({ ...value, y: 0 })
+
+function sameDirection(a?: V3, b?: V3): boolean {
+  return a && b ? direction(a, b) > 0.7 : a === b
+}
+
+function motionAt(marks: readonly ActorMark[], time: number): string | undefined {
+  const index = marks.findIndex(mark => mark.time > time)
+  const to = marks[index]
+  if (!to?.motionPresetId || index < 1 || time < markDepartureTime(marks[index - 1]!, to)) return undefined
+  return MOTION_NAMES.get(to.motionPresetId)
+}
+
+function actorBeat(a: EntityState, b: EntityState, gait: EntityState['gait'], motion?: string): ActorBeat {
+  const displacement = difference(a.position, b.position)
+  const travel = length(displacement) > 0.0001 ? displacement : undefined
+  const turn = angleDelta(a.heading, b.heading)
+  const joints = new Set([...Object.keys(a.joints ?? {}), ...Object.keys(b.joints ?? {})])
+  return {
+    travel,
+    gait: travel ? gait : undefined,
+    turn: !travel && Math.abs(turn) > 0.002 ? Math.sign(turn) : 0,
+    pose: [...joints].some(joint => Math.abs((b.joints?.[joint] ?? 0) - (a.joints?.[joint] ?? 0)) > 0.002),
+    motion
+  }
+}
+
+function cameraBeat(a: ShotState, b: ShotState, lead: Entity | undefined, orbit: boolean): CameraBeat {
+  const from = a.camera, to = b.camera
+  const displacement = difference(from.position, to.position)
+  const rotation = { x: angleDelta(from.pan, to.pan), y: to.tilt - from.tilt, z: angleDelta(from.roll, to.roll) }
+  const travel = length(displacement) > 0.0001 ? displacement : undefined
+  const zoom = to.focalLength - from.focalLength
+  const beat: CameraBeat = {
+    travel,
+    turn: !travel && length(rotation) > 0.0001 ? rotation : undefined,
+    zoom: Math.abs(zoom) > 0.0001 ? Math.sign(zoom) : 0,
+    orbit: 0
+  }
+  if (!lead || !travel) return beat
+
+  const subjectStart = a.entities.find(entity => entity.entityId === lead.id)!
+  const subjectEnd = b.entities.find(entity => entity.entityId === lead.id)!
+  const startOffset = difference(subjectStart.position, from.position)
+  const endOffset = difference(subjectEnd.position, to.position)
+  if (orbit) {
+    beat.orbit = angleDelta(Math.atan2(startOffset.x, startOffset.z), Math.atan2(endOffset.x, endOffset.z))
+    return beat
+  }
+
+  const course = horizontal(difference(subjectStart.position, subjectEnd.position))
+  const cameraCourse = horizontal(travel)
+  const paceRatio = length(cameraCourse) / length(course)
+  const offset = horizontal({ x: startOffset.x + endOffset.x, y: 0, z: startOffset.z + endOffset.z })
+  if (length(course) > 0.0001 && length(offset) > 0.001 && paceRatio >= 0.35 && paceRatio <= 2.85 && direction(course, cameraCourse) > 0.8) {
+    const position = direction(course, offset)
+    beat.follow = position > 0.6 ? 'front' : position < -0.6 ? 'behind' : 'side'
+  }
+  return beat
+}
+
+function compatible(a: Beat, b: Beat): boolean {
+  const x = a.camera, y = b.camera
+  if (x.follow !== y.follow || x.zoom !== y.zoom || !sameDirection(x.turn, y.turn)) return false
+  if (x.orbit || y.orbit) {
+    if (Math.sign(x.orbit) !== Math.sign(y.orbit)) return false
+  } else if (!sameDirection(x.travel, y.travel)) return false
+  return a.actors.every((actor, i) => {
+    const other = b.actors[i]!
+    if (actor.motion || other.motion) return actor.motion === other.motion
+    return actor.gait === other.gait && actor.turn === other.turn && actor.pose === other.pose && sameDirection(actor.travel, other.travel)
+  })
+}
+
+export function promptBeats(
+  scene: Scene,
+  shot: Shot,
+  subjects: Entity[],
+  lead: Entity | undefined,
+  evaluator: ShotEvaluator,
+  lastFrameTime: number,
+  duration: number,
+  orbit: boolean
+): Beat[] {
+  const times = new Set([0, lastFrameTime])
+  const take = scene.blocking.find(b => b.id === shot.blockingTakeId)
+  const tracks = new Map(take?.tracks.map(track => [track.entityId, [...track.marks].sort((a, b) => a.time - b.time)]))
+  const cameras = [...shot.camera.marks].sort((a, b) => a.time - b.time)
+  const addTime = (time: number): void => {
+    if (time > 0 && time < lastFrameTime) times.add(time)
+  }
+  for (const marks of [cameras, ...tracks.values()] satisfies MarkBase[][]) {
+    for (let i = 0; i < marks.length; i++) {
+      const mark = marks[i]!, next = marks[i + 1]
+      addTime(mark.time)
+      if (next) addTime(markDepartureTime(mark, next))
+    }
+  }
+  // Sample between authored marks so curved paths and changing tracking angles can split a beat.
+  const authored = [...times].sort((a, b) => a - b)
+  for (let i = 1; i < authored.length; i++) {
+    const start = authored[i - 1]!, span = authored[i]! - start
+    const parts = Math.ceil(span * 12)
+    for (let j = 1; j < parts; j++) times.add(start + span * j / parts)
+  }
+
+  const beats: Beat[] = []
+  let previous: Beat | undefined
+  let a = evaluator.evaluate(0)
+  for (const [index, end] of [...times].sort((a, b) => a - b).entries()) {
+    if (index === 0 && lastFrameTime > 0) continue
+    const start = a.time, b = evaluator.evaluate(end)
+    const middle = evaluator.evaluate((start + end) / 2)
+    const beat: Beat = {
+      start,
+      end: end === lastFrameTime ? duration : end,
+      camera: cameraBeat(a, b, lead, orbit),
+      actors: subjects.map(subject => actorBeat(
+        a.entities.find(e => e.entityId === subject.id)!,
+        b.entities.find(e => e.entityId === subject.id)!,
+        middle.entities.find(e => e.entityId === subject.id)!.gait,
+        start < end ? motionAt(tracks.get(subject.id) ?? [], middle.time) : undefined
+      ))
+    }
+    const current = beats.at(-1)
+    if (previous && current && compatible(previous, beat)) {
+      current.end = beat.end
+      current.camera.orbit += beat.camera.orbit
+    } else {
+      beats.push({ ...beat, camera: { ...beat.camera } })
+    }
+    previous = beat
+    a = b
+  }
+  return beats
+}
+
+const TRAVEL_VERBS: Partial<Record<EntityState['gait'], string>> = {
+  walk: 'walks', jog: 'jogs', run: 'runs', crouch: 'crouch-walks'
+}
+
+export function actorActions(beats: Beat[], names: string[]): string[][] {
+  const previousTravel = new Map<number, V3>()
+  return beats.map((beat, index) => beat.actors.map((actor, i) => {
+    const name = names[i]!
+    const previous = beats[index - 1]?.actors[i]
+    if (actor.motion) return `${name} performs ${actor.motion}`
+    if (actor.travel) {
+      const prior = previousTravel.get(i)
+      previousTravel.set(i, actor.travel)
+      const verb = TRAVEL_VERBS[actor.gait ?? 'stand'] ?? 'moves'
+      return prior && direction(prior, actor.travel) < -0.5 ? `${name} reverses direction and ${verb}` : `${name} ${verb}`
+    }
+    if (actor.turn) return `${name} turns in place${actor.pose ? ' and changes pose' : ''}`
+    if (actor.pose) return `${name} changes pose`
+    return `${name} ${previous?.travel || previous?.turn || previous?.motion || previous?.pose ? 'pauses' : 'holds'}`
+  }))
+}

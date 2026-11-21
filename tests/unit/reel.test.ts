@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest'
-import { createProject, parseProject, serializeProject } from '@engine/schema'
+import { createEntity, createProject, parseProject, serializeProject } from '@engine/schema'
 import { emptyReel, sceneCues, shotCues, toSrt, wordsPerSecond } from '@engine/reel'
+import { sceneFrameTiming, shotFrameTiming } from '@engine/frame-timing'
+import { packageReadme } from '@engine/package-readme'
 it('exports timed captions, offsets shot cues and clips scene cues',()=>{
  const scene=createProject('reel').scenes[0]!, shot=scene.shots[0]!
  shot.duration=2; shot.reel={...emptyReel(),texts:[{start:0,end:1,text:'hola mundo'}]}
@@ -20,10 +22,67 @@ it('assigns selected continuity references sequentially and preserves them',asyn
  const doc=createProject('references'),scene=doc.scenes[0]!,shot=scene.shots[0]!
  scene.continuity=[{id:'face',role:'identity',notes:'Official face',images:['assets/face.png','assets/profile.png']},{id:'coat',role:'wardrobe',notes:'Matte',images:['assets/coat.png']}]
  shot.continuityIds=['coat']
- expect(continuityAssignments(scene,shot)).toEqual([{tag:'@Image1',path:'assets/coat.png',role:'wardrobe',notes:'Matte'}])
+ expect(continuityAssignments(scene,shot)).toEqual([{tag:'@Image1',path:'assets/coat.png',role:'wardrobe',target:'[EDIT: choose the subject for this continuity card]'}])
  const {generateMarcosPrompt}=await import('@engine/prompt-marcos')
- expect(generateMarcosPrompt(scene,shot)).toContain('@Image1 = assets/coat.png: wardrobe only. Matte')
+ expect(generateMarcosPrompt(scene,shot)).toContain('@Image1 = assets/coat.png: wardrobe only for [EDIT: choose the subject for this continuity card]')
  expect(parseProject(serializeProject(doc)).doc!.scenes[0]!.continuity).toEqual(scene.continuity)
+})
+
+it('assigns each actor its own reference and preserves selected text-only instructions in both prompts', async () => {
+  const {generateMarcosPrompt} = await import('@engine/prompt-marcos')
+  const {imageGuidePrompt} = await import('@engine/reel')
+  const doc = createProject('cast'), scene = doc.scenes[0]!, shot = scene.shots[0]!
+  const alex = createEntity('person.man', 'Alex', { x: 0, y: 0, z: 0 })
+  const ren = createEntity('person.man', 'Ren', { x: 1, y: 0, z: 0 })
+  scene.entities.push(alex, ren)
+  scene.continuity = [
+    { id: 'alex', role: 'identity', entityId: alex.id, notes: '', images: ['assets/alex.png'] },
+    { id: 'ren', role: 'identity', entityId: ren.id, notes: '', images: ['assets/ren.png'] },
+    { id: 'posture', role: 'identity', entityId: alex.id, notes: 'Keep head level.', images: [] },
+    { id: 'blank', role: 'location', notes: '', images: [] }
+  ]
+  shot.continuityIds = ['alex', 'ren', 'posture', 'missing-card', 'blank']
+  const loaded = parseProject(serializeProject(doc)).doc!.scenes[0]!
+  expect(loaded.continuity).toEqual(scene.continuity)
+  for (const prompt of [generateMarcosPrompt, imageGuidePrompt].map(make => make(loaded, loaded.shots[0]!))) {
+    expect(prompt).toContain('@Image1 = assets/alex.png: identity only for Alex.')
+    expect(prompt).toContain('@Image2 = assets/ren.png: identity only for Ren.')
+    expect(prompt).toContain('identity instructions for Alex: Keep head level.')
+    expect(prompt).toContain('replace missing continuity card missing-card')
+    expect(prompt).toContain('add instructions or an image to the location continuity card')
+    expect(prompt).not.toContain('@Image3')
+  }
+})
+
+it('offsets three fractional shots and their clipped SRT cues by encoded frame count', () => {
+  const scene = createProject('montage').scenes[0]!, first = scene.shots[0]!
+  scene.shots = [4.6, 1.4, 2.01].map((duration, i) => ({...first, id: String(i), fps: 24, duration,
+    reel: {...emptyReel(), texts: [{ start: 0, end: duration + 1, text: String(i) }]}
+  }))
+  scene.reel = {...emptyReel(), texts: [{ start: 4.5, end: 4.7, text: 'scene' }]}
+  const timing = sceneFrameTiming(scene.shots)
+  expect(timing.shots.map(shot => shot.frameCount)).toEqual([110, 34, 48])
+  expect(timing.shots.map(shot => shot.offset)).toEqual([0, 110 / 24, 144 / 24])
+  expect(timing.duration).toBe(8)
+  expect(toSrt(sceneCues(scene, 'texts'), timing.duration)).toContain('00:00:04,583 --> 00:00:06,000\n1')
+  expect(toSrt(sceneCues(scene, 'texts'), timing.duration)).toContain('00:00:06,000 --> 00:00:08,000\n2')
+  expect(shotCues(scene, scene.shots[1]!, 'texts')[1]!.start).toBe(0)
+  expect(shotCues(scene, scene.shots[1]!, 'texts')[1]!.end).toBeCloseTo(4.7 - 110 / 24)
+  expect(shotFrameTiming({ duration: 0.01, fps: 24 })).toEqual({ frameCount: 1, duration: 1 / 24, lastFrameTime: 0 })
+})
+
+it('lists the actual filenames and attachment roles in the package README', () => {
+  const readme = packageReadme('Example', [
+    { path: 'reference.mp4', purpose: 'Attach as @Video1 for timing.' },
+    { path: 'guia_ultimo_cuadro.png', purpose: 'Last composition guide.' },
+    { path: 'textos.srt', purpose: 'Timed on-screen text.' },
+    { path: 'assets/alex.png', purpose: 'Attach as @Image1 for identity only for Alex.' }
+  ])
+  expect(readme).toContain('reference.mp4 — Attach as @Video1')
+  expect(readme).toContain('guia_ultimo_cuadro.png — Last composition guide.')
+  expect(readme).toContain('textos.srt — Timed on-screen text.')
+  expect(readme).toContain('assets/alex.png — Attach as @Image1')
+  expect(readme).not.toContain('*_reference.mp4')
 })
 
 it('roundtrips active variants and pairs only adjacent shots',async()=>{

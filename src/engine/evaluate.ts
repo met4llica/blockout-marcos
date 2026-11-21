@@ -56,6 +56,11 @@ interface Leg<M extends MarkBase> {
   distanceBefore: number
 }
 
+export function markDepartureTime(from: MarkBase, to: MarkBase): number {
+  // Leave a travel window even when the hold reaches the next mark's arrival.
+  return Math.min(from.time + from.hold, Math.max(from.time, to.time - 0.1))
+}
+
 function buildLegs<M extends MarkBase>(marks: M[]): Leg<M>[] {
   const sorted = [...marks].sort((a, b) => a.time - b.time)
   const legs: Leg<M>[] = []
@@ -65,7 +70,7 @@ function buildLegs<M extends MarkBase>(marks: M[]): Leg<M>[] {
     const to = sorted[i + 1]!
     // A hold reaching past the next mark's arrival would leave a 1ms
     // teleport; truncate the hold so there is always a real travel window.
-    const departTime = Math.min(from.time + from.hold, Math.max(from.time, to.time - 0.1))
+    const departTime = markDepartureTime(from, to)
     const arriveTime = Math.max(to.time, departTime + 0.001)
     const points: V3[] = [from.position, ...(to.via ?? []), to.position]
     const path = new Path(points)
@@ -212,11 +217,7 @@ export class ShotEvaluator {
     const trackInfo = this.entityLegs.get(entityId)
     if (trackInfo) {
       const r = evaluateTrack(trackInfo.marks, trackInfo.legs, t)
-      const heading =
-        r.travelHeading ??
-        r.atMark?.arriveHeading ??
-        this.lastTravelHeading(trackInfo.legs, t) ??
-        trackInfo.entity.transform.rotationY
+      const heading = this.actorHeading(r, trackInfo.legs, t, trackInfo.entity.transform.rotationY)
       return { position: r.position, heading }
     }
     const entity = this.scene.entities.find((e) => e.id === entityId)
@@ -279,9 +280,7 @@ export class ShotEvaluator {
 
     for (const { entity, marks, legs } of this.entityLegs.values()) {
       const r = evaluateTrack(marks, legs, time)
-      const arriveHeading = r.atMark?.arriveHeading
-      const heading =
-        r.travelHeading ?? arriveHeading ?? this.lastTravelHeading(legs, time) ?? entity.transform.rotationY
+      const heading = this.actorHeading(r, legs, time, entity.transform.rotationY)
       // Gait: while travelling, the gait of the mark we travel toward;
       // while holding, the gait of the mark we're at.
       const gait: GaitId = r.leg ? r.leg.to.gait : (r.atMark?.gait ?? 'stand')
@@ -380,6 +379,16 @@ export class ShotEvaluator {
     }
     if (!latest) return null
     return latest.path.headingAt(latest.path.length)
+  }
+
+  private actorHeading(r: ReturnType<typeof evaluateTrack<ActorMark>>, legs: Leg<ActorMark>[], time: number, fallback: number): number {
+    if (r.travelHeading !== null) return r.travelHeading
+    const { leg } = r
+    if (leg?.to.arriveHeading !== undefined && leg.path.length <= 0.001) {
+      const from = leg.from.arriveHeading ?? this.lastTravelHeading(legs, leg.departTime) ?? fallback
+      return lerpAngle(from, leg.to.arriveHeading, easedProgress(r.legProgress, leg.from.easeOut, leg.to.easeIn))
+    }
+    return r.atMark?.arriveHeading ?? leg?.from.arriveHeading ?? this.lastTravelHeading(legs, time) ?? fallback
   }
 
   private evaluateCamera(time: number, entities: EntityState[]): CameraState {

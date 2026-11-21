@@ -896,7 +896,7 @@ function MotionPresetsSection({
         track = { entityId: entity.id, marks: [] }
         take.tracks.push(track)
       }
-      for (const kf of preset.keyframes) {
+      for (const [index, kf] of preset.keyframes.entries()) {
         const t = time + kf.t
         if (t > sh.duration + 1e-6) break
         const forward = kf.move?.forward ?? 0
@@ -913,7 +913,8 @@ function MotionPresetsSection({
             z: pos.z + fwd.z * forward
           },
           gait: 'stand',
-          joints: { ...kf.joints }
+          joints: { ...kf.joints },
+          ...(index > 0 && { motionPresetId: preset.id })
         })
         added++
       }
@@ -2130,6 +2131,7 @@ function MarkPoseSection({
           onClick={() =>
             editMark('reset mark pose', (m) => {
               delete (m as ActorMark).joints
+              delete (m as ActorMark).motionPresetId
             })
           }
         >

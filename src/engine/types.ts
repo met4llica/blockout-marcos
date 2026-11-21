@@ -132,6 +132,8 @@ export interface ActorMark extends MarkBase {
    * (shoulderLX, elbowR, torsoX, headY, …). Missing keys read as 0.
    */
   joints?: Record<string, number>
+  /** Preset for the transition from the previous keyframe, for prompt descriptions. */
+  motionPresetId?: string
   /**
    * Boarding: on arriving at this mark, attach to the named entity for the
    * rest of the shot — walk to the bus door, then ride the bus. The offset
@@ -272,7 +274,14 @@ export interface ScanRef {
 }
 
 export type ContinuityRole = 'identity' | 'wardrobe' | 'location' | 'props' | 'lighting'
-export interface ContinuityCard { id: string; role: ContinuityRole; notes: string; images: string[] }
+export interface ContinuityCard {
+  id: string
+  role: ContinuityRole
+  notes: string
+  images: string[]
+  /** Optional subject in this scene. Legacy cards can leave it unset. */
+  entityId?: string
+}
 
 export interface Scene {
   continuity?: ContinuityCard[]

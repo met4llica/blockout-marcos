@@ -70,6 +70,7 @@ export interface ChoreoMarkSpec {
   easeOut: number
   hold: number
   joints?: Record<string, number>
+  motionPresetId?: string
   /** Face this heading at/through this mark; else travel heading is used. */
   arriveHeading?: number
 }
@@ -194,7 +195,7 @@ function playMotion(
   opts: PlayOpts = {}
 ): number {
   const fwd = opts.facing !== undefined ? forwardOf(opts.facing) : { x: 0, z: 0 }
-  for (const kf of preset.keyframes) {
+  for (const [index, kf] of preset.keyframes.entries()) {
     if (marks.length >= MAX_MARKS_PER_ENTITY) break
     const forward = kf.move?.forward ?? 0
     const up = kf.move?.up ?? 0
@@ -210,6 +211,7 @@ function playMotion(
       easeOut: 0,
       hold: 0,
       joints: opts.mirror ? mirrorJoints(kf.joints) : { ...kf.joints },
+      ...(index > 0 && { motionPresetId: preset.id }),
       arriveHeading: opts.facing
     })
   }
@@ -228,7 +230,7 @@ function playLooped(
   let t = startT
   const cycle = Math.max(0.2, preset.duration)
   while (t < endT - 1e-6 && marks.length < MAX_MARKS_PER_ENTITY) {
-    for (const kf of preset.keyframes) {
+    for (const [index, kf] of preset.keyframes.entries()) {
       const time = t + kf.t
       if (time > endT + 1e-6 || marks.length >= MAX_MARKS_PER_ENTITY) break
       const up = kf.move?.up ?? 0
@@ -240,6 +242,7 @@ function playLooped(
         easeOut: 0,
         hold: 0,
         joints: opts.mirror ? mirrorJoints(kf.joints) : { ...kf.joints },
+        ...(index > 0 && { motionPresetId: preset.id }),
         arriveHeading: opts.facing
       })
     }

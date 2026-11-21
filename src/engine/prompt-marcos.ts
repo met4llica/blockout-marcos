@@ -1,61 +1,69 @@
-import { continuityAssignments } from './reel'
-import { ShotEvaluator } from './evaluate'
 import { CAMERA_MOVE_PRESETS } from './camera-moves'
-import { locationLight, promptSubjects, screenDescription } from './cinematography'
-import type { Scene, Shot, ShotState } from './types'
+import { promptSubjects, screenDescription, shotLocationLight, subjectLabel } from './cinematography'
+import { ShotEvaluator } from './evaluate'
+import { shotFrameTiming } from './frame-timing'
+import { actorActions, promptBeats } from './prompt-beats'
+import { continuityAssignments, continuityPromptLines, shotCues } from './reel'
+import type { Scene, Shot } from './types'
 
-export function generateMarcosPrompt(scene: Scene, shot: Shot): string {
-  const take = scene.blocking.find(b => b.id === shot.blockingTakeId), evaluator = new ShotEvaluator(scene, shot)
-  const subjects = promptSubjects(scene, shot), preset = CAMERA_MOVE_PRESETS.find(p => p.id === shot.camera.movePresetId)
-  const times = new Set([0,shot.duration])
-  for (const m of [...shot.camera.marks,...(take?.tracks.flatMap(t=>t.marks)??[])]) {
-    for (const t of [m.time,m.time+m.hold]) if(t>0&&t<shot.duration)times.add(t)
-  }
-  const boundaries = [...times].sort((a,b)=>a-b)
-  const signature = (a:ShotState,b:ShotState):string => {
-    const c=a.camera,d=b.camera
-    const moving=Math.hypot(c.position.x-d.position.x,c.position.y-d.position.y,c.position.z-d.position.z)>0.005
-    const turn=Math.abs(c.pan-d.pan)+Math.abs(c.tilt-d.tilt)>0.005
-    return [moving?'travel':turn?'pan':'hold',Math.abs(c.focalLength-d.focalLength)>0.1?'zoom':'fixed',...subjects.map(e=>{
-      const x=a.entities.find(s=>s.entityId===e.id)!,y=b.entities.find(s=>s.entityId===e.id)!
-      return `${x.gait}:${Math.hypot(x.position.x-y.position.x,x.position.z-y.position.z)>0.005?'move':'hold'}:${JSON.stringify(x.joints??{})}`
-    })].join('|')
-  }
-  const segments:{start:number;end:number;key:string}[]=[]
-  for(let i=1;i<boundaries.length;i++){
-    const start=boundaries[i-1]!,end=boundaries[i]!,key=signature(evaluator.evaluate(start+(end-start)*0.1),evaluator.evaluate(end-(end-start)*0.1))
-    const last=segments.at(-1);if(last?.key===key)last.end=end;else segments.push({start,end,key})
-  }
-  const title=shot.notes?.trim().split('\n')[0] || `${subjects[0]?.label?.text || subjects[0]?.name || 'Scene'} - ${preset?.name || 'Camera study'}`
-  const lines=[title,`Target output: one ${shot.duration.toFixed(1)}-second live-action reel, ${shot.aspect}, one continuous shot.`,
-    'Reference assignments','@Video1 = reference.mp4: camera movement, framing, subject blocking and timing only. Do not copy placeholder appearance.',
-    continuityAssignments(scene,shot).map(r=>`${r.tag} = ${r.path}: ${r.role} only. ${r.notes}`).join('\n') || shot.promptSettings?.references || subjects.map((e,i)=>`@Image${i+1} = [EDIT: reference file for ${e.label?.text||e.name}]; defines identity, wardrobe and appearance only.`).join('\n') || '@Image1 = [EDIT: scene appearance reference].',
-    'Scene',shot.promptSettings?.scene?.trim()||locationLight(scene)]
-  for(const {start,end,key} of segments){
-    const a=evaluator.evaluate(start),b=evaluator.evaluate(end)
-    const moving=key.startsWith('travel'),turn=key.startsWith('pan')
-    let movement:string=moving?'The camera travels smoothly along the reference path':turn?'The camera pans to follow the action':'Locked-off camera'
-    if(moving&&preset?.category==='orbit & arc'&&subjects[0]){
-      const id=subjects[0].id,ea=a.entities.find(e=>e.entityId===id)!,eb=b.entities.find(e=>e.entityId===id)!
-      const samples=Array.from({length:25},(_,i)=>{const s=evaluator.evaluate(start+(end-start)*i/24),e=s.entities.find(e=>e.entityId===id)!;return Math.atan2(s.camera.position.x-e.position.x,s.camera.position.z-e.position.z)})
-      let sweep=0;for(let i=1;i<samples.length;i++)sweep+=Math.atan2(Math.sin(samples[i]!-samples[i-1]!),Math.cos(samples[i]!-samples[i-1]!))
-      movement=`The camera orbits ${Math.round(Math.abs(sweep)*180/Math.PI)}\u00b0 ${sweep<0?'right':'left'} around ${subjects[0].label?.text||subjects[0].name}${Math.hypot(ea.position.x-eb.position.x,ea.position.z-eb.position.z)>0.01?', following the walking subject':''}`
+export const MARCOS_REFERENCE = 'reference.mp4'
+export const MARCOS_REFERENCE_PURPOSE = 'camera movement, framing, subject blocking and timing only'
+
+function seconds(time: number): string {
+  return Math.abs(time - Math.round(time * 10) / 10) < 1e-6 ? time.toFixed(1) : time.toFixed(3)
+}
+
+export function generateMarcosPrompt(scene: Scene, shot: Shot, reference: string | null = MARCOS_REFERENCE): string {
+  const evaluator = new ShotEvaluator(scene, shot)
+  // Rig shake remains in the endpoint framing. Beat changes follow the authored camera path.
+  const blockingEvaluator = shot.camera.rigIntensity > 0
+    ? new ShotEvaluator(scene, { ...shot, camera: { ...shot.camera, rigIntensity: 0 } })
+    : evaluator
+  const timing = shotFrameTiming(shot)
+  const subjects = promptSubjects(scene, shot)
+  const names = subjects.map(subject => subjectLabel(scene, subject))
+  const lead = subjects.find(e => e.id === shot.camera.trackEntityId) ?? subjects[0]
+  const leadName = lead ? subjectLabel(scene, lead) : 'the subject'
+  const preset = CAMERA_MOVE_PRESETS.find(p => p.id === shot.camera.movePresetId)
+  const beats = promptBeats(scene, shot, subjects, lead, blockingEvaluator, timing.lastFrameTime, timing.duration, preset?.category === 'orbit & arc')
+  const actions = actorActions(beats, names)
+  const title = shot.notes?.trim().split('\n')[0] || `${names[0] || 'Scene'} - ${preset?.name || 'Camera study'}`
+  const continuity = continuityPromptLines(scene, shot)
+  const references = continuityAssignments(scene, shot).length ? [] : [shot.promptSettings?.references?.trim() ||
+    (names.length ? names.map((name, i) => `@Image${i + 1} = [EDIT: reference file for ${name}]; defines identity, wardrobe and appearance only.`).join('\n') : '@Image1 = [EDIT: scene appearance reference].')]
+  const lines = [title, `Target output: one ${seconds(timing.duration)}-second live-action reel, ${shot.aspect}, one continuous shot.`,
+    'Reference assignments',
+    reference ? `@Video1 = ${reference}: ${MARCOS_REFERENCE_PURPOSE}. Do not copy placeholder appearance.` : '[EDIT: attach a motion reference as @Video1.]',
+    ...continuity, ...references, 'Scene', shotLocationLight(scene, shot)]
+
+  for (const [index, { start, end, camera }] of beats.entries()) {
+    const a = evaluator.evaluate(start), b = evaluator.evaluate(Math.min(end, timing.lastFrameTime))
+    const cameraLabel = camera.follow ? 'Tracking shot' : camera.travel ? preset?.name || 'Moving camera' : camera.turn ? 'Reframe' : camera.zoom ? 'Zoom' : 'Locked-off'
+    let movement = 'The camera holds its position and angle'
+    if (camera.orbit) {
+      movement = `The camera orbits ${Math.round(Math.abs(camera.orbit) * 180 / Math.PI)}° ${camera.orbit < 0 ? 'right' : 'left'} around ${leadName}`
+    } else if (camera.follow === 'behind') {
+      movement = `The camera tracks from behind ${leadName}, following the direction of travel`
+    } else if (camera.follow === 'front') {
+      movement = `The camera leads ${leadName} from the front, travelling ahead of the subject`
+    } else if (camera.follow === 'side') {
+      movement = `The camera tracks alongside ${leadName}, parallel to the direction of travel`
+    } else if (camera.travel) {
+      movement = 'The camera travels along the reference path'
+    } else if (camera.turn) {
+      const moves = [Math.abs(camera.turn.x) > 0.0001 && 'pans', Math.abs(camera.turn.y) > 0.0001 && 'tilts', Math.abs(camera.turn.z) > 0.0001 && 'rolls']
+      movement = `The camera ${moves.filter(Boolean).join(' and ')} to reframe`
     }
-    const lead=subjects[0], leadState=lead&&a.entities.find(e=>e.entityId===lead.id), leadEnd=lead&&b.entities.find(e=>e.entityId===lead.id)
-    const leadMoves=!!(leadState&&leadEnd&&Math.hypot(leadState.position.x-leadEnd.position.x,leadState.position.z-leadEnd.position.z)>0.01)
-    const beat=[moving&&preset?preset.name:moving?'Moving camera':turn?'Reframe':'Locked-off',lead?`${lead.label?.text||lead.name} ${leadMoves?(leadState!.gait==='run'?'runs':'walks'):'holds'}`:''].filter(Boolean).join(' / ')
-    const startText=screenDescription(scene,shot,a), endText=screenDescription(scene,shot,b)
-    if(moving&&leadMoves&&endText===startText&&!(preset?.category==='orbit & arc')){
-      const name=lead!.label?.text||lead!.name, pull=/facing the camera/.test(startText)
-      movement=pull?`The camera pulls back ahead of ${name} at the same pace, a tracking shot that keeps the framing constant`:`The camera tracks alongside ${name} at the same pace, keeping the framing constant`
-    }
-    const ending=endText===startText?'The framing and the screen position of the subject stay the same until the end.':`End on: ${endText}`
-    lines.push(`${start.toFixed(1)}-${end.toFixed(1)} s | ${beat}`,`Start on: ${startText} ${movement}${Math.abs(a.camera.focalLength-b.camera.focalLength)>0.1?`, changing from ${a.camera.focalLength.toFixed(0)}mm to ${b.camera.focalLength.toFixed(0)}mm`:''}. ${ending}`)
+    if (camera.zoom) movement += `, changing from ${a.camera.focalLength.toFixed(0)}mm to ${b.camera.focalLength.toFixed(0)}mm`
+    const ending = index === beats.length - 1 ? `Final exported frame at ${timing.lastFrameTime.toFixed(3)} s` : 'End on'
+    lines.push(`${seconds(start)}-${seconds(end)} s | ${[cameraLabel, ...actions[index]!].join(' / ')}`,
+      `Start on: ${screenDescription(scene, shot, a)} ${movement}. ${ending}: ${screenDescription(scene, shot, b)}`)
   }
-  const exclusions=shot.promptSettings?.exclusions||'[EDIT: unwanted people, objects, text and effects].'
-  const sound=shot.promptSettings?.sound?.trim() || shot.reel?.ambience || scene.reel?.ambience || '[EDIT: ambient sound.]'
-  const music=/\bmusic\b/i.test(exclusions)?'':shot.reel?.music||scene.reel?.music
-  const voice=/\b(dialogue|voice|speech)\b/i.test(exclusions)?'':(shot.reel?.voice??[]).map(c=>`${c.start.toFixed(1)}-${c.end.toFixed(1)} s: ${c.text}`).join(' ')
-  lines.push('Sound',[sound,music,voice].filter(Boolean).join('\n'),`No ${exclusions}`)
+
+  const exclusions = shot.promptSettings?.exclusions || '[EDIT: unwanted people, objects, text and effects].'
+  const sound = shot.promptSettings?.sound?.trim() || shot.reel?.ambience || scene.reel?.ambience || '[EDIT: ambient sound.]'
+  const music = /\bmusic\b/i.test(exclusions) ? '' : shot.reel?.music || scene.reel?.music
+  const voice = /\b(dialogue|voice|speech)\b/i.test(exclusions) ? '' : shotCues(scene, shot, 'voice').map(c => `${seconds(c.start)}-${seconds(c.end)} s: ${c.text}`).join(' ')
+  lines.push('Sound', [sound, music, voice].filter(Boolean).join('\n'), `No ${exclusions}`)
   return lines.join('\n\n')
 }

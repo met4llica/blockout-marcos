@@ -3,15 +3,19 @@ import { createScene, createEntity, createActorMark, createCameraMark, serialize
 import { generatePrompt } from '@engine/prompt'
 import { getProfile } from '@engine/profiles'
 import { frameSubject, verticalFov } from '@engine/camera'
+import { generateMarcosPrompt } from '@engine/prompt-marcos'
+import { imageGuidePrompt } from '@engine/reel'
+import { choreographMotion } from '@engine/sequences'
+import { shotFrameTiming } from '@engine/frame-timing'
 
 describe('Marcos mark-derived prompt', () => {
   it('uses real segment times, preset names, actor verbs and final evaluated state', () => {
     const scene = createScene(1), shot = scene.shots[0]!
     const actor = createEntity('person.man', 'Actor', { x: 0, y: 0, z: 0 })
     actor.label = { text: 'MARCOS', color: '#c8181c' }; scene.entities.push(actor)
-    scene.blocking[0]!.tracks.push({ entityId: actor.id, marks: [createActorMark({ x: 0, y: 0, z: 0 }, 0, 'walk'), createActorMark({ x: 0, y: 0, z: -3 }, 3, 'walk')] })
+    scene.blocking[0]!.tracks.push({ entityId: actor.id, marks: [createActorMark({ x: 0, y: 0, z: 0 }, 0, 'walk'), createActorMark({ x: 0, y: 0, z: -3 }, 3, 'walk')].map(mark => ({ ...mark, easeIn: 0, easeOut: 0 })) })
     shot.camera.movePresetId = 'orbit-90-right'
-    shot.camera.marks = [createCameraMark({ x: 0, y: 1.5, z: 3 }, 0, 0, 0, 35), createCameraMark({ x: 3, y: 1.5, z: 0 }, 2, 0, 0, 50)]
+    shot.camera.marks = [createCameraMark({ x: 0, y: 1.5, z: 3 }, 0, 0, 0, 35), createCameraMark({ x: 3, y: 1.5, z: -2 }, 2, 0, 0, 50)].map(mark => ({ ...mark, easeIn: 0, easeOut: 0 }))
     shot.promptSettings = { sound: 'Street ambience.', exclusions: 'dialogue or music.', references: '@Image1 = identity.png: face only.' }
     const prompt = generatePrompt(scene, shot, getProfile('seedance-2.5-marcos'))
     for (const text of ['0.0-2.0 s |', '2.0-3.0 s |', '3.0-5.0 s |', 'orbits', '35mm to 50mm', 'MARCOS', '@Video1 = reference.mp4', '@Image1 = identity.png', 'Street ambience.', 'No dialogue or music.']) expect(prompt).toContain(text)
@@ -78,7 +82,72 @@ it('keeps the actual procedural head top within portrait framing at the nearer h
 it('uses the hand-written scene/light text instead of the 3D lighting preset', () => {
   const scene = createScene(1), shot = scene.shots[0]!
   shot.promptSettings = { scene: 'Rain-soaked Vice City street at dusk, pink and teal neon reflections.' }
-  const prompt = generatePrompt(scene, shot, getProfile('seedance-2.5-marcos'))
-  expect(prompt).toContain('Rain-soaked Vice City street at dusk')
-  expect(prompt).not.toContain('soft daylight')
+  for (const prompt of [generateMarcosPrompt(scene, shot), imageGuidePrompt(scene, shot)]) {
+    expect(prompt).toContain(shot.promptSettings.scene)
+    expect(prompt).not.toContain('natural daylight')
+  }
+})
+
+it('keeps the outbound walk, reversal, pause and stationary turn in order', () => {
+  const scene = createScene(1), shot = scene.shots[0]!
+  const actor = createEntity('person.man', 'Actor', { x: 0, y: 0, z: 0 })
+  scene.entities.push(actor)
+  const mark = (time: number, z: number) => createActorMark({ x: 0, y: 0, z }, time)
+  scene.blocking[0]!.tracks.push({ entityId: actor.id, marks: [
+    mark(0, 0), mark(1, -2), { ...mark(2, 0), hold: 1 }, { ...mark(4, 0), arriveHeading: Math.PI / 2 }
+  ] })
+  const prompt = generateMarcosPrompt(scene, shot)
+  expect(prompt.match(/^.+ s \|.+$/gm)).toEqual([
+    '0.0-1.0 s | Locked-off / Actor walks',
+    '1.0-2.0 s | Locked-off / Actor reverses direction and walks',
+    '2.0-3.0 s | Locked-off / Actor pauses',
+    '3.0-4.0 s | Locked-off / Actor turns in place',
+    '4.0-5.0 s | Locked-off / Actor pauses'
+  ])
+})
+
+it('keeps the names and timing of wave and punch presets after saving and opening', () => {
+  const doc = createProject('actions'), scene = doc.scenes[0]!
+  const pos = { x: 0, y: 0, z: 0 }, actor = createEntity('person.man', 'Actor', pos)
+  scene.entities.push(actor)
+  const marks = [...choreographMotion('wave', pos, 0, 1.2)!, ...choreographMotion('hook-punch', pos, 0, 3.9, 3)!]
+  scene.blocking[0]!.tracks.push({ entityId: actor.id, marks: marks.map((mark, i) => ({ id: String(i), ...mark })) })
+  const loaded = parseProject(serializeProject(doc)).doc!.scenes[0]!
+  const prompt = generateMarcosPrompt(loaded, loaded.shots[0]!)
+  expect(prompt).toContain('0.0-1.2 s | Locked-off / Actor performs Wave')
+  expect(prompt).toContain('3.0-3.9 s | Locked-off / Actor performs Hook Punch')
+})
+
+it('describes a change from frontal to lateral to rear tracking from the camera path', () => {
+  const scene = createScene(1), shot = scene.shots[0]!
+  const actor = createEntity('person.man', 'Actor', { x: 0, y: 0, z: 0 })
+  scene.entities.push(actor)
+  shot.duration = 6
+  shot.camera.trackEntityId = actor.id
+  scene.blocking[0]!.tracks.push({ entityId: actor.id, marks: [
+    createActorMark(actor.transform.position, 0), createActorMark({ x: 0, y: 0, z: -30 }, 6)
+  ].map(mark => ({ ...mark, easeIn: 0, easeOut: 0 })) })
+  shot.camera.marks = [[0, 0, -3], [1, 0, -3], [2, 3, 0], [3, 3, 0], [4, 0, 3], [6, 0, 3]].map(([t, x, z]) => ({
+    ...createCameraMark({ x: x!, y: 1.5, z: -5 * t! + z! }, t!, 0, 0, 35), easeIn: 0, easeOut: 0
+  }))
+  const prompt = generateMarcosPrompt(scene, shot)
+  const text = ['leads Actor from the front', 'tracks alongside Actor', 'tracks from behind Actor']
+  text.forEach(phrase => expect(prompt).toContain(phrase))
+  const positions = text.map(phrase => prompt.indexOf(phrase))
+  expect(positions).toEqual([...positions].sort((a, b) => a - b))
+})
+
+it('uses the encoded duration and the last rendered camera state for both prompts', () => {
+  const scene = createScene(1), shot = scene.shots[0]!
+  shot.duration = 4.6
+  shot.fps = 24
+  const timing = shotFrameTiming(shot)
+  expect(timing).toEqual({ frameCount: 110, duration: 110 / 24, lastFrameTime: 109 / 24 })
+  const pos = { x: 0, y: 1.5, z: 3 }
+  shot.camera.marks = [createCameraMark(pos, timing.lastFrameTime, 0, 0, 35), createCameraMark(pos, shot.duration, 0, 0, 85)]
+  const video = generateMarcosPrompt(scene, shot), still = imageGuidePrompt(scene, shot)
+  expect(video).toContain('one 4.583-second')
+  expect(video).toContain('Final exported frame at 4.542 s: Wide establishing view with a 35mm lens')
+  expect(still).toContain('At 4.542 s: 9:16 frame. Wide establishing view with a 35mm lens')
+  expect(video + still).not.toContain('85mm')
 })

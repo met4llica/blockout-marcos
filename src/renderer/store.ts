@@ -861,7 +861,8 @@ export const useStore = create<BlockoutState>((set, get) => ({
               easeOut: m.easeOut,
               position: { ...m.position },
               gait: m.gait,
-              joints: m.joints ? { ...m.joints } : undefined
+              joints: m.joints ? { ...m.joints } : undefined,
+              motionPresetId: m.motionPresetId
             }))
           })
         }
@@ -904,7 +905,8 @@ export const useStore = create<BlockoutState>((set, get) => ({
               position: { ...m.position },
               gait: m.gait,
               arriveHeading: m.arriveHeading,
-              joints: m.joints ? { ...m.joints } : undefined
+              joints: m.joints ? { ...m.joints } : undefined,
+              motionPresetId: m.motionPresetId
             }))
           })
         }
@@ -967,7 +969,8 @@ export const useStore = create<BlockoutState>((set, get) => ({
           position: { ...m.position },
           gait: m.gait,
           arriveHeading: m.arriveHeading,
-          joints: m.joints ? { ...m.joints } : undefined
+          joints: m.joints ? { ...m.joints } : undefined,
+          motionPresetId: m.motionPresetId
         }))
         applied++
       }
@@ -1009,7 +1012,8 @@ export const useStore = create<BlockoutState>((set, get) => ({
           easeOut: m.easeOut,
           position: { ...m.position },
           gait: m.gait,
-          joints: m.joints ? { ...m.joints } : undefined
+          joints: m.joints ? { ...m.joints } : undefined,
+          motionPresetId: m.motionPresetId
         }))
         applied++
       }

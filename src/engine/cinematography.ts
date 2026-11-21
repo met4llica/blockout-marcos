@@ -4,8 +4,21 @@ import type { Entity, Scene, Shot, ShotState } from './types'
 
 export function promptSubjects(scene: Scene, shot: Shot): Entity[] {
   const tracks = scene.blocking.find(b => b.id === shot.blockingTakeId)?.tracks ?? []
-  return scene.entities.filter(e => assetSpec(e.assetId).category === 'people' || e.label || tracks.some(t => t.entityId === e.id))
+  const assigned = new Set(scene.continuity?.filter(c => shot.continuityIds?.includes(c.id)).map(c => c.entityId))
+  return scene.entities.filter(e => assetSpec(e.assetId).category === 'people' || e.label || assigned.has(e.id) || tracks.some(t => t.entityId === e.id))
 }
+
+export function subjectLabel(scene: Scene, entity: Entity): string {
+  const label = entity.label?.text || entity.name
+  const peers = scene.entities.filter(e => (e.label?.text || e.name) === label)
+  return peers.length > 1 ? `${label} #${peers.indexOf(entity) + 1}` : label
+}
+
+const GAIT_POSES: Partial<Record<ShotState['entities'][number]['gait'], string>> = {
+  sit: 'sitting', lie: 'lying down', crouch: 'crouched', gesture: 'gesturing', fall: 'falling'
+}
+
+const TRAVEL_POSES = { walk: 'walking', jog: 'jogging', run: 'running' } as const
 export function screenDescription(scene: Scene, shot: Shot, state: ShotState): string {
   const cam = state.camera, cp = Math.cos(cam.pan), sp = Math.sin(cam.pan), ct = Math.cos(cam.tilt), st = Math.sin(cam.tilt)
   const subjects = promptSubjects(scene, shot)
@@ -22,8 +35,12 @@ export function screenDescription(scene: Scene, shot: Shot, state: ShotState): s
     const angle = cam.position.y-e.position.y<0.3?'ground-level':cam.tilt>0.18?'low-angle':cam.tilt< -0.18?'high-angle':'eye-level'
     const facing = facingDescription(cam, e)
     const position = depth<=0?'outside the frame behind the camera':Math.abs(x)>1||Math.abs(y)>1?'partially outside the frame':`${x< -0.33?'left third':x>0.33?'right third':'center'}${y< -0.33?', lower third':y>0.33?', upper third':''}`
-    const pose = e.gait === 'stand' ? 'standing' : e.gait === 'walk' ? 'walking' : e.gait === 'run' ? 'running' : e.gait === 'jog' ? 'jogging' : e.gait
-    return `${size.charAt(0).toUpperCase()+size.slice(1)} ${angle} view with a ${cam.focalLength.toFixed(0)}mm lens. ${entity.label?.text || entity.name} is ${pose}, ${facing}, at the ${position}${e.joints?', in the marked pose':''}.`
+    const gait = e.gait === 'walk' || e.gait === 'jog' || e.gait === 'run'
+      ? e.speed > 0.01 && TRAVEL_POSES[e.gait]
+      : GAIT_POSES[e.gait]
+    const pose = Object.values(e.joints ?? {}).some(value => Math.abs(value) > 0.01) ? 'in the reference pose' : gait
+    const placement = depth <= 0 ? position : `at the ${position}`
+    return `${size.charAt(0).toUpperCase()+size.slice(1)} ${angle} view with a ${cam.focalLength.toFixed(0)}mm lens. ${subjectLabel(scene, entity)} is ${[pose, facing, placement].filter(Boolean).join(', ')}.`
   }).join(' ')
 }
 /** Subject orientation relative to the lens, in words a video model can follow. */
@@ -44,4 +61,8 @@ export function locationLight(scene: Scene): string {
   const lighting = scene.environment.lighting
   const time = lighting==='interiorWarm'?'warm practical interior lighting':lighting==='interiorCool'?'cool interior lighting':lighting==='club'?'colored nightclub lighting':/golden/i.test(lighting)?'warm late-afternoon golden-hour light':/blue/i.test(lighting)?'cool twilight':/night/i.test(lighting)?'night lighting':'natural daylight'
   return `Location: ${locations.join(', ') || 'the set in the assigned location reference'}. Lighting: ${time}${scene.environment.fog>0?', with atmospheric haze':''}.`
+}
+
+export function shotLocationLight(scene: Scene, shot: Shot): string {
+  return shot.promptSettings?.scene?.trim() || locationLight(scene)
 }

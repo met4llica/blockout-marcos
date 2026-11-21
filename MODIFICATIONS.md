@@ -35,3 +35,9 @@ patch syntax and are documented by path under `third_party/ffmpeg/`.
 A stable or commercial distribution remains gated on upstream/trademark
 permission, platform code signing/notarization, a final FFmpeg/H.264
 distribution review, and the ordinary complete third-party compliance review.
+
+## Marcos adaptation, Tanda A
+
+- Video and still prompts share scene and lighting. Timing beats preserve changes in travel, pauses, turns, named motion presets, and the camera position relative to the direction of travel.
+- Continuity cards support text-only instructions and optional subject assignments through the Continuity inspector. Older cards remain readable and can be assigned in the inspector.
+- Export timing follows encoded frame count across prompts, guides, montage cuts, metadata, and subtitles. Package READMEs list the exported files and their attachment roles.

@@ -42,7 +42,7 @@ export interface BlockoutAPI {
   exportEnd(jobId: string): Promise<boolean>
   exportCancel(jobId: string): Promise<boolean>
   exportWriteFile(path: string, data: ArrayBuffer | string): Promise<boolean>
-  exportConcat(outPath: string, inputPaths: string[]): Promise<{ ok: boolean; error?: string }>
+  exportConcat(outPath: string, inputPaths: string[], inputDurations?: number[]): Promise<{ ok: boolean; error?: string }>
   onExportClosed(cb: (jobId: string, code: number, log: string) => void): () => void
   versions(): Promise<{
     app: string
@@ -112,7 +112,7 @@ const api: BlockoutAPI = {
   exportEnd: (jobId) => ipcRenderer.invoke('export:end', jobId),
   exportCancel: (jobId) => ipcRenderer.invoke('export:cancel', jobId),
   exportWriteFile: (path, data) => ipcRenderer.invoke('export:writeFile', path, data),
-  exportConcat: (outPath, inputPaths) => ipcRenderer.invoke('export:concat', outPath, inputPaths),
+  exportConcat: (outPath, inputPaths, inputDurations) => ipcRenderer.invoke('export:concat', outPath, inputPaths, inputDurations),
   onExportClosed: (cb) => {
     const listener = (_e: unknown, jobId: string, code: number, log: string) => cb(jobId, code, log)
     ipcRenderer.on('export:closed', listener)

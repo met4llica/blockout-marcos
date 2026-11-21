@@ -1,4 +1,3 @@
-import { toSrt, sceneCues, shotCues, continuityAssignments, imageGuidePrompt } from '@engine/reel'
 // Modified for cross-platform Windows support in 2026; see MODIFICATIONS.md.
 /**
  * The Deliver pipeline. Exports are deterministic: the timeline is stepped
@@ -10,6 +9,10 @@ import { toSrt, sceneCues, shotCues, continuityAssignments, imageGuidePrompt } f
 import * as THREE from 'three'
 import { ASPECT_RATIOS } from '@engine/camera'
 import { generatePrompt } from '@engine/prompt'
+import { MARCOS_REFERENCE, MARCOS_REFERENCE_PURPOSE } from '@engine/prompt-marcos'
+import { sceneFrameTiming, shotFrameTiming } from '@engine/frame-timing'
+import { packageReadme, type PackageFile } from '@engine/package-readme'
+import { toSrt, sceneCues, shotCues, continuityAssignments, continuityReferencePurpose, imageGuidePrompt, MARCOS_GUIDES } from '@engine/reel'
 import { getProfile, BUILTIN_PROFILES, type GeneratorProfile } from '@engine/profiles'
 import { ShotEvaluator } from '@engine/evaluate'
 import type { ProjectDoc, Scene, Shot } from '@engine/types'
@@ -119,7 +122,7 @@ async function renderPassToMp4(
   const { canvas, renderer } = getExportRenderer()
   canvas.width = width
   canvas.height = height
-  const totalFrames = Math.max(1, Math.round(shot.duration * shot.fps))
+  const { frameCount, lastFrameTime } = shotFrameTiming(shot)
   const jobId = `job-${Date.now()}-${pass}`
   // Subscribe before spawning so an immediate ENOENT/encoder failure cannot
   // race past the renderer and leave the export waiting forever.
@@ -128,14 +131,14 @@ async function renderPassToMp4(
     fps: shot.fps,
     width,
     height,
-    framesExpected: totalFrames
+    framesExpected: frameCount
   })
   const gl = renderer.getContext()
   const pixels = new Uint8Array(width * height * 4)
   // Depth normalization range is fixed across the whole shot so the
   // gradient doesn't pump as subjects approach the camera.
-  const depthRange = pass === 'depth' ? manager.computeShotDepthRange(shot.duration) : undefined
-  for (let i = 0; i < totalFrames; i++) {
+  const depthRange = pass === 'depth' ? manager.computeShotDepthRange(lastFrameTime) : undefined
+  for (let i = 0; i < frameCount; i++) {
     if (isCancelled()) {
       await window.blockout.exportCancel(jobId)
       return { ok: false, error: 'cancelled' }
@@ -164,7 +167,8 @@ function buildMetadata(scene: Scene, shot: Shot, profile: GeneratorProfile): str
     profile: { id: profile.id, name: profile.name },
     shot: {
       name: shot.name,
-      duration: shot.duration,
+      requestedDuration: shot.duration,
+      ...shotFrameTiming(shot),
       fps: shot.fps,
       aspect: shot.aspect,
       sensor: shot.camera.sensorId,
@@ -262,6 +266,8 @@ export async function exportShot(opts: ExportOptions): Promise<ExportResult> {
     return { ok: false, error: 'An export is already running.' }
   }
   const profile = getProfile(opts.profileId)
+  const marcos = profile.id === 'seedance-2.5-marcos'
+  const timing = shotFrameTiming(shot)
   const { width, height } = exportDims(profile, shot.aspect, opts.resolution ?? 'auto')
 
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')
@@ -271,7 +277,12 @@ export async function exportShot(opts: ExportOptions): Promise<ExportResult> {
   if (opts.passes.clean) passes.push('clean')
   if (opts.passes.depth) passes.push('depth')
   if (opts.passes.normal) passes.push('normal')
-  const totalFrames = Math.max(1, Math.round(shot.duration * shot.fps)) * passes.length
+  const totalFrames = timing.frameCount * passes.length
+  const files: PackageFile[] = []
+  const write = async (path: string, data: ArrayBuffer | string, purpose: string): Promise<void> => {
+    await window.blockout.exportWriteFile(`${pkg}/${path}`, data)
+    files.push({ path, purpose })
+  }
 
   s.setExportProgress({
     running: true,
@@ -286,11 +297,14 @@ export async function exportShot(opts: ExportOptions): Promise<ExportResult> {
   manager.suspendLive = true
   try {
     let done = 0
+    let cleanVideo: string | null = null
+    let depthVideo: string | undefined
     for (const pass of passes) {
       const suffix = pass === 'clean' ? 'reference' : pass
+      const path = marcos && pass === 'clean' ? MARCOS_REFERENCE : `${sanitize(shot.name)}_${suffix}.mp4`
       const result = await renderPassToMp4(
         manager,
-        `${pkg}/${profile.id === 'seedance-2.5-marcos' && pass === 'clean' ? 'reference' : `${sanitize(shot.name)}_${suffix}`}.mp4`,
+        `${pkg}/${path}`,
         pass,
         shot,
         width,
@@ -305,7 +319,11 @@ export async function exportShot(opts: ExportOptions): Promise<ExportResult> {
         s.setExportProgress({ running: false, error: result.error })
         return { ok: false, error: result.error }
       }
-      done += Math.max(1, Math.round(shot.duration * shot.fps))
+      if (pass === 'clean') cleanVideo = path
+      if (pass === 'depth') depthVideo = path
+      const purpose = pass === 'clean' ? marcos ? `Attach as @Video1 for ${MARCOS_REFERENCE_PURPOSE}.` : 'Clean motion reference.' : `${pass === 'depth' ? 'Depth' : 'Surface normal'} pass for structural conditioning.`
+      files.push({ path, purpose })
+      done += timing.frameCount
     }
 
     // --- Stills: every camera mark + first/last frame
@@ -316,64 +334,56 @@ export async function exportShot(opts: ExportOptions): Promise<ExportResult> {
     const stillLabels = opts.labels !== 'off'
     const stillTimes: { name: string; t: number }[] = [
       { name: 'first', t: 0 },
-      { name: 'last', t: Math.max(0, shot.duration - 1 / shot.fps) },
+      { name: 'last', t: timing.lastFrameTime },
       ...[...shot.camera.marks]
         .sort((a, b) => a.time - b.time)
         .map((m, i) => ({ name: `mark-${i + 1}`, t: m.time }))
     ]
     for (const { name, t } of stillTimes) {
-      if (isCancelled()) break
-      manager.renderFrameAt(renderer, t, width, height, 'clean', { showLabels: stillLabels })
+      if (isCancelled()) return { ok: false, error: 'cancelled' }
+      const edge = name === 'first' || name === 'last' ? name : undefined
+      manager.renderFrameAt(renderer, t, width, height, 'clean', { showLabels: marcos && edge ? opts.labels === 'on' : stillLabels })
       const png = await canvasPng(canvas)
-      if (profile.id === 'seedance-2.5-marcos' && (name === 'first' || name === 'last')) await window.blockout.exportWriteFile(`${pkg}/${name === 'first' ? 'guia_primer_cuadro' : 'guia_ultimo_cuadro'}.png`,png)
-      await window.blockout.exportWriteFile(
-        `${pkg}/stills/${sanitize(shot.name)}_${name}.png`,
-        png
-      )
+      if (marcos && edge) await write(MARCOS_GUIDES[edge], png, `${edge === 'first' ? 'First' : 'Last'} frame guide for composition and subject placement.`)
+      await write(`stills/${sanitize(shot.name)}_${name}.png`, png, `Composition at ${edge ? `the ${edge} exported frame` : `camera ${name.replace('-', ' ')}`}.`)
     }
 
     // --- Top-down blocking diagram
     manager.renderTopDown(renderer, 1600, 1600)
-    await window.blockout.exportWriteFile(
-      `${pkg}/stills/${sanitize(shot.name)}_topdown.png`,
-      await canvasPng(canvas)
-    )
+    await write(`stills/${sanitize(shot.name)}_topdown.png`, await canvasPng(canvas), 'Top-down blocking diagram.')
 
-    if (profile.id === 'seedance-2.5-marcos') {
-    await window.blockout.exportWriteFile(`${pkg}/textos.srt`, toSrt(shotCues(scene,shot,'texts'),shot.duration))
-    await window.blockout.exportWriteFile(`${pkg}/locucion.srt`, toSrt(shotCues(scene,shot,'voice'),shot.duration))
-
-    for (const ref of continuityAssignments(scene,shot)) {
-      await window.blockout.exportWriteFile(`${pkg}/${ref.path}`,await window.blockout.readProjectFile(s.projectFolder!,ref.path))
-    }
-    await window.blockout.exportWriteFile(`${pkg}/prompt_imagen.txt`,imageGuidePrompt(scene,shot))
+    if (marcos) {
+      await write('textos.srt', toSrt(shotCues(scene, shot, 'texts'), timing.duration), 'Timed on-screen text.')
+      await write('locucion.srt', toSrt(shotCues(scene, shot, 'voice'), timing.duration), 'Timed voiceover text.')
+      const copied = new Map<string, PackageFile>()
+      for (const ref of continuityAssignments(scene, shot)) {
+        const purpose = `Attach as ${ref.tag} for ${continuityReferencePurpose(ref)}.`
+        const existing = copied.get(ref.path)
+        if (existing) {
+          existing.purpose += ` ${purpose}`
+          continue
+        }
+        let data: ArrayBuffer
+        try {
+          data = await window.blockout.readProjectFile(folder, ref.path)
+        } catch {
+          throw new Error(`Cannot read continuity reference ${ref.path} (${ref.tag}). Reattach the image and retry the export.`)
+        }
+        await write(ref.path, data, purpose)
+        copied.set(ref.path, files.at(-1)!)
+      }
+      await write('prompt_imagen.txt', imageGuidePrompt(scene, shot), 'Prompt for the first and last frame guides.')
     }
     // --- Prompt, metadata, ComfyUI workflow
-    await window.blockout.exportWriteFile(`${pkg}/prompt.txt`, generatePrompt(scene, shot, profile) + '\n')
-    await window.blockout.exportWriteFile(`${pkg}/metadata.json`, buildMetadata(scene, shot, profile))
-    if (profile.refModes.includes('depthVideo') || profile.id.startsWith('wan') || profile.id.startsWith('ltx')) {
-      const workflow = buildComfyWorkflow(profile, shot, `${sanitize(shot.name)}_depth.mp4`, generatePrompt(scene, shot, profile))
-      await window.blockout.exportWriteFile(`${pkg}/comfyui-workflow.json`, workflow)
+    const prompt = generatePrompt(scene, shot, profile, cleanVideo)
+    await write('prompt.txt', prompt + '\n', `Video prompt for ${profile.name}.`)
+    await write('metadata.json', buildMetadata(scene, shot, profile), 'Machine-readable marks, lenses and exported frame timing.')
+    if (depthVideo && (profile.refModes.includes('depthVideo') || profile.id.startsWith('wan') || profile.id.startsWith('ltx'))) {
+      await write('comfyui-workflow.json', buildComfyWorkflow(profile, shot, depthVideo, prompt), `ComfyUI workflow using ${depthVideo}.`)
     }
     await window.blockout.exportWriteFile(
       `${pkg}/README.txt`,
-      [
-        `Blockout export — ${scene.name} / Shot ${shot.name}`,
-        ``,
-        `Target: ${profile.name} (${profile.vendor})`,
-        profile.attachHint,
-        ``,
-        `Files:`,
-        `  *_reference.mp4   clean motion reference`,
-        opts.passes.depth ? `  *_depth.mp4       depth pass (structure conditioning)` : null,
-        opts.passes.normal ? `  *_normal.mp4      normal pass` : null,
-        `  stills/           frame at every camera mark + first/last + top-down blocking diagram`,
-        `  prompt.txt        copy-paste prompt tailored to ${profile.name}`,
-        `  metadata.json     machine-readable marks/lenses/timings`,
-        ``
-      ]
-        .filter((l): l is string => l !== null)
-        .join('\n')
+      packageReadme(`Blockout export — ${scene.name} / Shot ${shot.name}\nTarget: ${profile.name} (${profile.vendor})`, files)
     )
 
     const cancelled = isCancelled()
@@ -389,6 +399,7 @@ export async function exportShot(opts: ExportOptions): Promise<ExportResult> {
     s.setExportProgress({ running: false, error })
     return { ok: false, error }
   } finally {
+    if (isCancelled()) s.setExportProgress({ running: false, error: 'cancelled' })
     manager.suspendLive = false
   }
 }
@@ -487,7 +498,13 @@ export async function exportScene(opts: ExportOptions): Promise<ExportResult> {
   if (new Set(scene.shots.map((sh) => `${sh.aspect}@${sh.fps}`)).size !== 1) return { ok: false, error: 'All scene shots must have the same aspect and fps.' }
   const root = `${s.projectFolder}/exports/${sanitize(scene.name)}/scene-${new Date().toISOString().replace(/[:.]/g, '-')}`
   const originalShot = s.shotId, originalTime = s.time, originalPlaying = s.playing
-  const clips: string[] = [], entries: { name: string; folder: string; duration: number }[] = []
+  const clips: string[] = []
+  const timeline = sceneFrameTiming(scene.shots)
+  const entries = timeline.shots.map(({ shot, ...timing }, i) => ({
+    name: shot.name,
+    folder: `${String(i + 1).padStart(2, '0')}-${sanitize(shot.name)}`,
+    ...timing
+  }))
   const sheet = document.createElement('canvas')
   const cellW = 540, cellH = Math.round(cellW / ASPECT_RATIOS[scene.shots[0]!.aspect]), captionH = 40
   sheet.width = cellW * 2
@@ -497,26 +514,26 @@ export async function exportScene(opts: ExportOptions): Promise<ExportResult> {
   sceneExportRunning = true
   try {
     for (let i = 0; i < scene.shots.length; i++) {
-      const shot = scene.shots[i]!, folder = `${String(i + 1).padStart(2, '0')}-${sanitize(shot.name)}`
+      const shot = scene.shots[i]!, entry = entries[i]!
+      const { folder, lastFrameTime } = entry
       s.selectShot(shot.id); s.setTime(0)
       await new Promise((r) => setTimeout(r, 50))
       const res = await exportShot({ ...opts, packagePath: `${root}/${folder}` })
       if (!res.ok) throw new Error(res.error)
-      const video = opts.profileId === 'seedance-2.5-marcos' ? 'reference.mp4' : `${sanitize(shot.name)}_reference.mp4`
+      const video = getProfile(opts.profileId).id === 'seedance-2.5-marcos' ? MARCOS_REFERENCE : `${sanitize(shot.name)}_reference.mp4`
       clips.push(`${root}/${folder}/${video}`)
-      entries.push({ name: shot.name, folder, duration: shot.duration })
       const { canvas, renderer } = getExportRenderer()
       for (const edge of ['first', 'last'] as const) {
         if ((edge === 'first' && i === 0) || (edge === 'last' && i === scene.shots.length - 1)) continue
         const row = edge === 'last' ? i : i - 1, col = edge === 'last' ? 0 : 1
-        const t = edge === 'last' ? Math.max(0, shot.duration - 1 / shot.fps) : 0
-        manager.renderFrameAt(renderer, t, cellW, cellH, 'clean', { showLabels: false })
+        const t = edge === 'last' ? lastFrameTime : 0
+        manager.renderFrameAt(renderer, t, cellW, cellH, 'clean', { showLabels: opts.labels === 'on' })
         ctx.drawImage(canvas, col * cellW, row * (cellH + captionH), cellW, cellH)
         ctx.fillStyle = '#ffffff'; ctx.font = '22px sans-serif'
         ctx.fillText(`${shot.name} / ${edge} / ${t.toFixed(2)} s`, col * cellW + 12, row * (cellH + captionH) + cellH + 28)
       }
     }
-    const concat = await window.blockout.exportConcat(`${root}/montaje.mp4`, clips)
+    const concat = await window.blockout.exportConcat(`${root}/montaje.mp4`, clips, entries.map(entry => entry.duration))
     if (!concat.ok) throw new Error(concat.error)
     if (scene.shots.length === 1) {
       ctx.fillStyle = '#ffffff'; ctx.font = '22px sans-serif'; ctx.fillText('One shot: no cuts.', 20, 40)
@@ -524,10 +541,18 @@ export async function exportScene(opts: ExportOptions): Promise<ExportResult> {
     const blob = await new Promise<Blob | null>((r) => sheet.toBlob(r, 'image/jpeg', 0.93))
     if (!blob) throw new Error('Cut sheet encoding failed.')
     await window.blockout.exportWriteFile(`${root}/empalmes.jpg`, await blob.arrayBuffer())
-    const duration = scene.shots.reduce((n,sh)=>n+sh.duration,0)
+    const { duration } = timeline
     await window.blockout.exportWriteFile(`${root}/textos.srt`,toSrt(sceneCues(scene,'texts'),duration))
     await window.blockout.exportWriteFile(`${root}/locucion.srt`,toSrt(sceneCues(scene,'voice'),duration))
-    await window.blockout.exportWriteFile(`${root}/manifest.json`, JSON.stringify({ scene: scene.name, shots: entries }, null, 2))
+    await window.blockout.exportWriteFile(`${root}/manifest.json`, JSON.stringify({ scene: scene.name, duration, fps: scene.shots[0]!.fps, shots: entries }, null, 2))
+    await window.blockout.exportWriteFile(`${root}/README.txt`, packageReadme(`Blockout scene export — ${scene.name}`, [
+      { path: 'montaje.mp4', purpose: 'Ordered montage of exported shot references.' },
+      { path: 'empalmes.jpg', purpose: 'Adjacent last and first frames at each cut.' },
+      { path: 'textos.srt', purpose: 'Timed on-screen text for the montage.' },
+      { path: 'locucion.srt', purpose: 'Timed voiceover text for the montage.' },
+      { path: 'manifest.json', purpose: 'Shot order, frame timing and offsets in the montage.' },
+      ...entries.map(entry => ({ path: `${entry.folder}/README.txt`, purpose: `Package contents and attachment roles for ${entry.name}.` }))
+    ]))
     s.setExportProgress({ lastPackagePath: root })
     return { ok: true, packagePath: root }
   } catch (e) {

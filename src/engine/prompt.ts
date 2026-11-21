@@ -25,8 +25,8 @@ const LIGHTING_WORDS: Record<LightingPresetId, string> = {
   blueHourSky: 'blue-hour twilight sky, deep dusk tones'
 }
 
-export function generatePrompt(scene: Scene, shot: Shot, profile: GeneratorProfile): string {
-  if (profile.id === 'seedance-2.5-marcos') return generateMarcosPrompt(scene, shot)
+export function generatePrompt(scene: Scene, shot: Shot, profile: GeneratorProfile, referenceVideo?: string | null): string {
+  if (profile.id === 'seedance-2.5-marcos') return generateMarcosPrompt(scene, shot, referenceVideo)
   const lines: string[] = []
   const marks = [...shot.camera.marks].sort((a, b) => a.time - b.time)
   const lens = Math.round(marks[0]?.focalLength ?? 35)

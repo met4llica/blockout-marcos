@@ -38,6 +38,7 @@ export interface SequenceMarkSpec {
   easeOut: number
   hold: number
   joints?: Record<string, number>
+  motionPresetId?: string
 }
 
 export interface SequenceEntitySpec {
@@ -103,7 +104,7 @@ function appendMotion(
   const cycle = preset.duration + (preset.loop ? 0.05 : 0.4)
   const fwd = { x: -Math.sin(heading), z: -Math.cos(heading) }
   while (t <= endT + 1e-6 && marks.length < MAX_MARKS_PER_ENTITY) {
-    for (const kf of preset.keyframes) {
+    for (const [index, kf] of preset.keyframes.entries()) {
       const time = t + kf.t
       if (time > endT + 1e-6 || marks.length >= MAX_MARKS_PER_ENTITY) break
       const forward = kf.move?.forward ?? 0
@@ -119,7 +120,8 @@ function appendMotion(
         easeIn: 0,
         easeOut: 0,
         hold: 0,
-        joints: { ...kf.joints }
+        joints: { ...kf.joints },
+        ...(index > 0 && { motionPresetId: preset.id })
       })
     }
     if (!preset.loop && t + cycle + preset.duration > endT) break

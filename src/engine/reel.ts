@@ -1,6 +1,9 @@
-import { locationLight, screenDescription } from './cinematography'
+import { screenDescription, shotLocationLight, subjectLabel } from './cinematography'
 import { ShotEvaluator } from './evaluate'
-import type { ReelLayer, Scene, Shot, TimedReelText } from './types'
+import { sceneFrameTiming, shotFrameTiming } from './frame-timing'
+import type { ContinuityCard, ContinuityRole, ReelLayer, Scene, Shot, TimedReelText } from './types'
+
+export const MARCOS_GUIDES = { first: 'guia_primer_cuadro.png', last: 'guia_ultimo_cuadro.png' }
 export const emptyReel = (): ReelLayer => ({ hook: '', texts: [], voice: [], music: '', ambience: '' })
 export function wordsPerSecond(cue: TimedReelText): number {
   return cue.text.trim() ? cue.text.trim().split(/\s+/u).length / Math.max(0.001, cue.end - cue.start) : 0
@@ -13,21 +16,58 @@ export function toSrt(cues: TimedReelText[], duration: number): string {
   return cues.filter(c => Number.isFinite(c.start) && Number.isFinite(c.end) && c.end > Math.max(0, c.start) && c.start < duration && c.text.trim()).sort((a,b) => a.start-b.start).map((c,i) => `${i+1}\n${stamp(c.start)} --> ${stamp(Math.min(duration,c.end))}\n${c.text.trim()}\n`).join('\n')
 }
 export function sceneCues(scene: Scene, kind: 'texts' | 'voice'): TimedReelText[] {
-  let offset = 0
   const cues = [...(scene.reel?.[kind] ?? [])]
-  for (const shot of scene.shots) {
-    cues.push(...(shot.reel?.[kind] ?? []).filter(c => c.start < shot.duration && c.end > 0).map(c => ({ ...c, start: offset + Math.max(0,c.start), end: offset + Math.min(shot.duration,c.end) })))
-    offset += shot.duration
+  for (const { shot, offset, duration } of sceneFrameTiming(scene.shots).shots) {
+    cues.push(...(shot.reel?.[kind] ?? []).filter(c => c.start < duration && c.end > 0).map(c => ({ ...c, start: offset + Math.max(0,c.start), end: offset + Math.min(duration,c.end) })))
   }
   return cues
 }
 export function shotCues(scene: Scene, shot: Shot, kind: 'texts' | 'voice'): TimedReelText[] {
-  const offset = scene.shots.slice(0,scene.shots.indexOf(shot)).reduce((n,s) => n+s.duration,0)
-  return [...(shot.reel?.[kind] ?? []), ...(scene.reel?.[kind] ?? []).filter(c => c.end > offset && c.start < offset+shot.duration).map(c => ({...c,start:Math.max(0,c.start-offset),end:Math.min(shot.duration,c.end-offset)}))]
+  const { duration } = shotFrameTiming(shot)
+  const offset = sceneFrameTiming(scene.shots).shots.find(entry => entry.shot.id === (shot.draftOf ?? shot.id))?.offset ?? 0
+  const global = (scene.reel?.[kind] ?? []).map(c => ({ ...c, start: c.start - offset, end: c.end - offset }))
+  return [...(shot.reel?.[kind] ?? []), ...global]
+    .filter(c => c.start < duration && c.end > 0)
+    .map(c => ({ ...c, start: Math.max(0, c.start), end: Math.min(duration, c.end) }))
 }
 
-export function continuityAssignments(scene: Scene, shot: Shot): { tag: string; path: string; role: string; notes: string }[] {
-  return (scene.continuity ?? []).filter(c => shot.continuityIds?.includes(c.id)).flatMap(c => c.images.map(path => ({ path, role: c.role, notes: c.notes }))).map((ref,i) => ({...ref,tag:`@Image${i+1}`}))
+function selectedCards(scene: Scene, shot: Shot): ContinuityCard[] {
+  return (scene.continuity ?? []).filter(c => shot.continuityIds?.includes(c.id))
+}
+
+function cardTarget(scene: Scene, card: ContinuityCard): string | undefined {
+  const subject = card.entityId && scene.entities.find(e => e.id === card.entityId)
+  if (subject) return subjectLabel(scene, subject)
+  if (!card.entityId && card.role !== 'identity' && card.role !== 'wardrobe') return undefined
+  return '[EDIT: choose the subject for this continuity card]'
+}
+
+export interface ContinuityAssignment { tag: string; path: string; role: ContinuityRole; target?: string }
+
+export function continuityAssignments(scene: Scene, shot: Shot): ContinuityAssignment[] {
+  return selectedCards(scene, shot).flatMap(card => {
+    const target = cardTarget(scene, card)
+    return card.images.map(path => ({ path, role: card.role, ...(target && { target }) }))
+  }).map((ref, i) => ({ ...ref, tag: `@Image${i + 1}` }))
+}
+
+export function continuityReferencePurpose(ref: ContinuityAssignment): string {
+  return `${ref.role} only${ref.target ? ` for ${ref.target}` : ''}`
+}
+
+export function continuityPromptLines(scene: Scene, shot: Shot): string[] {
+  const cards = selectedCards(scene, shot)
+  const lines = continuityAssignments(scene, shot).map(ref => `${ref.tag} = ${ref.path}: ${continuityReferencePurpose(ref)}.`)
+  for (const card of cards) {
+    const target = cardTarget(scene, card)
+    if (card.notes.trim()) lines.push(`${card.role} instructions${target ? ` for ${target}` : ''}: ${card.notes.trim()}`)
+    else if (!card.images.length) lines.push(`[EDIT: add instructions or an image to the ${card.role} continuity card${target ? ` for ${target}` : ''}.]`)
+  }
+  const knownIds = new Set(cards.map(card => card.id))
+  for (const id of shot.continuityIds ?? []) {
+    if (!knownIds.has(id)) lines.push(`[EDIT: replace missing continuity card ${id}.]`)
+  }
+  return lines
 }
 
 export function activeVariant(shot: Shot): NonNullable<Shot['variants']>[number] | undefined {
@@ -40,11 +80,12 @@ export function splicePair(scene: Scene, shot: Shot): [Shot,Shot] | null {
 
 export function imageGuidePrompt(scene: Scene, shot: Shot): string {
  const evaluator = new ShotEvaluator(scene,shot)
+ const { lastFrameTime } = shotFrameTiming(shot)
  const describe = (t: number): string => `At ${t.toFixed(3)} s: ${shot.aspect} frame. ${screenDescription(scene,shot,evaluator.evaluate(t))}`
  return ['STILL IMAGE GUIDES - '+shot.name,'Create the first and last stills separately using the attached guide images for composition and subject placement only. Preserve appearance from the assigned real references; never infer identity from the grey-box models.',
- 'FIRST FRAME - guia_primer_cuadro.png',describe(0),
- 'LAST FRAME - guia_ultimo_cuadro.png',describe(Math.max(0,shot.duration-1/shot.fps)),
- locationLight(scene),
- ...continuityAssignments(scene,shot).map(r=>`${r.tag} = ${r.path}: ${r.role}. ${r.notes}`),
+ `FIRST FRAME - ${MARCOS_GUIDES.first}`,describe(0),
+ `LAST FRAME - ${MARCOS_GUIDES.last}`,describe(lastFrameTime),
+ shotLocationLight(scene, shot),
+ ...continuityPromptLines(scene, shot),
  'No readable text, logos, added people or animals. Keep the exact framing, subject positions and light continuity.'].join('\n\n')
 }

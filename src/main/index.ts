@@ -347,11 +347,18 @@ ipcMain.handle('export:writeFile', async (_e, path: string, data: ArrayBuffer | 
 
 ipcMain.handle(
   'export:concat',
-  async (_e, outPath: string, inputPaths: string[]) => {
+  async (_e, outPath: string, inputPaths: string[], inputDurations?: number[]) => {
+    if (inputDurations && (inputDurations.length !== inputPaths.length || inputDurations.some(d => !Number.isFinite(d) || d <= 0))) {
+      return { ok: false, error: 'Every montage clip must have a positive duration.' }
+    }
     const ffmpegPath = await resolveFfmpeg()
     await mkdir(dirname(outPath), { recursive: true })
     const listPath = join(dirname(outPath), `.concat-${Date.now()}.txt`)
-    const listBody = inputPaths.map(ffmpegConcatEntry).join('\n')
+    // FFmpeg otherwise obtains offsets from each MP4's rounded container duration.
+    const listBody = inputPaths.map((path, i) => {
+      const entry = ffmpegConcatEntry(path)
+      return inputDurations ? `${entry}\nduration ${inputDurations[i]!.toFixed(6)}` : entry
+    }).join('\n')
     await writeFile(listPath, listBody, 'utf-8')
     const result = await new Promise<{ ok: boolean; error?: string }>((resolve) => {
       const child = spawn(ffmpegPath, [

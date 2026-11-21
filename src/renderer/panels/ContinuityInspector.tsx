@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useStore } from '../store'
 import { newId } from '@engine/ids'
+import { subjectLabel } from '@engine/cinematography'
 import type { Scene, Shot, ContinuityRole } from '@engine/types'
 const roles: ContinuityRole[] = ['identity','wardrobe','location','props','lighting']
 const labels = ['Identidad','Ropa','Locación','Utilería','Luz']
@@ -15,6 +16,15 @@ export function ContinuityInspector({scene,shot}: {scene:Scene;shot:Shot}): JSX.
  }catch(e){setError(String(e))}}
  return <details className="panel-section reel-inspector"><summary>Continuidad</summary>{error&&<p role="alert">{error}</p>}
  {(scene.continuity??[]).map(card=><fieldset key={card.id}><legend>{labels[roles.indexOf(card.role)]}</legend>
+ <label>Sujeto de la ficha <select value={card.entityId ?? ''} onChange={e=>mutate(sc=>{
+   const target = sc.continuity!.find(c=>c.id===card.id)!
+   if (e.target.value) target.entityId = e.target.value
+   else delete target.entityId
+ })}>
+ <option value="">{card.role === 'identity' || card.role === 'wardrobe' ? 'Elegir sujeto' : 'Escena'}</option>
+ {card.entityId && !scene.entities.some(entity=>entity.id===card.entityId) && <option value={card.entityId}>Sujeto eliminado</option>}
+ {scene.entities.map(entity=><option key={entity.id} value={entity.id}>{subjectLabel(scene, entity)}</option>)}
+ </select></label>
  <textarea aria-label="Ficha de continuidad" value={card.notes} onChange={e=>mutate(sc=>{sc.continuity!.find(c=>c.id===card.id)!.notes=e.target.value})}/>
  <label><input type="checkbox" checked={shot.continuityIds?.includes(card.id)??false} onChange={e=>mutate((_sc,sh)=>{sh.continuityIds=(sh.continuityIds??[]).filter(id=>id!==card.id);if(e.target.checked)sh.continuityIds.push(card.id)})}/>Usar en esta toma</label>
  {card.images.map(path=><p key={path}>{path}</p>)}<button className="btn small" onClick={()=>void addImage(card.id)}>Agregar imagen</button>
