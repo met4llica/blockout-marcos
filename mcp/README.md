@@ -89,6 +89,12 @@ No `env`, no headers, no URL — the bridge discovers the running app on its own
 | Tool | Params | Does |
 |---|---|---|
 | `get_state` | — | **Call first.** Project / scene / active-shot summary: placed entities (id, asset, label, position) and the actor + camera marks on the timeline. |
+| `create_project` | `path, name?, discardUnsaved?` | Create and save a project in a new absolute `.blockout` folder. |
+| `open_project` | `path, discardUnsaved?` | Open the saved `project.json` from an absolute project folder. |
+| `save_project` | — | Save the active project to disk. |
+| `list_shots` | — | List the active scene’s main shots in order, with stable IDs. |
+| `select_shot` | `shotId` | Activate a shot by ID. |
+| `reorder_shots` | `shotIds` | Set the order using every current shot ID exactly once. |
 | `list_assets` | `category?` | The placeable asset catalog (people, animals, vehicles, furniture, environment kits, primitives). Filter by category. |
 | `add_entity` | `assetId, x, z, label?, rotationDeg?` | Place an entity on the ground. Returns the new id. |
 | `move_entity` | `entityId, x, z, y?, rotationDeg?` | Reposition an entity; omitted fields unchanged. |
@@ -97,7 +103,10 @@ No `env`, no headers, no URL — the bridge discovers the running app on its own
 | `add_camera_mark` | `x, y, z, panDeg, tiltDeg, time, focalLength?` | Drop a camera mark: camera at `x,y,z` looking `panDeg`/`tiltDeg` at `time`. |
 | `clear_camera_marks` | — | Clear the active shot's camera marks (keeps actor marks). |
 | `set_shot` | `name?, duration?, aspect?, fps?` | Update active-shot settings; omitted fields unchanged. |
-| `new_shot` | `name?` | New shot in the scene (same blocking, fresh camera). |
+| `new_shot` | `name?, mode?` | `shared` (default) uses the active blocking take and a fresh camera. `continuation` captures the active shot’s last exported frame in a new blocking take. |
+| `export_shot` / `export_scene` | `jobId?, wait?, profileId?, resolution?, passes?` | Start export and return a `jobId`. |
+| `export_status` / `export_cancel` | `jobId` | Read progress or result, or request cancellation. |
+| `list_export_jobs` | — | Find exports started earlier in this app session. |
 | `apply_framing` | `kind: 2S\|OTS\|REV\|TOP\|LOW\|DUTCH` | Auto-frame the camera relative to labelled subjects. |
 | `list_action_presets` | — | Motion-path presets for non-character performers (plane, heli, bird, chase moves, debris…). Call before `apply_action_preset`. |
 | `apply_action_preset` | `entityId, presetId` | Lay a full motion path (with altitude) on an entity from its current pose. Replaces its marks. |
@@ -171,11 +180,15 @@ The bridge and control server are localhost-only and token-gated; nothing is exp
 
 `export_shot` and `export_scene` accept `profileId` (default `seedance-2.5-marcos`),
 `passes: {clean: true, depth: false, normal: false}` and `resolution` (`auto`, `720p`, `1080p`).
-They return `{ok: true, packagePath}` inside control `data`; errors are MCP errors.
+They return a job with `jobId` and `status`. Use `export_status({jobId})` until the job reaches `succeeded`, `failed`, or `cancelled`. The terminal job includes `result` with `ok`, `packagePath` when available, and `error` on failure. Set `wait: true` to receive the terminal job in the initial call. Invalid arguments or a competing export produce MCP errors.
+
+Use `list_export_jobs` after reconnecting to the running app to recover IDs. To retry a request whose response may be lost, pass an optional client-generated `jobId` and reuse it with the same export tool and options. The app returns the original job even after completion. Export jobs are available while the app is running. Exported files survive app shutdown. Cancellation stops at the next export checkpoint, and partially written packages can remain on disk.
+
 `export_scene` requires clean video and matching aspect/fps, exports every shot in order
 under a fresh package, writes `montaje.mp4`, `empalmes.jpg` (labelled last/first pairs),
 and `manifest.json`. Original selection and playhead are restored on success or failure.
 New shots default to 9:16; `apply_framing` also accepts `kind: MS` and `kind: CU`.
+`new_shot({mode: "continuation"})` takes the frame at `(frameCount − 1) / fps` from the active shot and seeds the next shot at time zero. It copies the evaluated actor and prop transforms, poses, camera and lens, and lighting. The new blocking and lighting can be edited independently. Scene-level changes such as adding or deleting entities are shared across shots. The continuation is a snapshot taken at creation time.
 `set_shot` accepts `references`, `sound`, `exclusions`: editable text persisted in the shot
 and used by the Marcos prompt. Each shot has `reference.mp4` for its @Video1 assignment.
 Example: `export_scene({profileId: "seedance-2.5-marcos", resolution: "1080p", passes: {clean: true}})`.

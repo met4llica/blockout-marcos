@@ -762,7 +762,7 @@ export class SceneManager {
   /* ----------------------------- environment ---------------------------- */
 
   private applyEnvironment(): void {
-    const env = this.docScene?.environment
+    const env = this.shot?.environment ?? this.docScene?.environment
     if (!env) return
     const presets: Record<
       LightingPresetId,
@@ -2081,7 +2081,7 @@ export class SceneManager {
         phase,
         speed: es.speed,
         distance: es.distanceTravelled,
-        time: t,
+        time: es.animationTime ?? t,
         overrides
       })
     }

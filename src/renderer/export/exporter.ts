@@ -28,8 +28,12 @@ export interface ExportOptions {
   passes: { clean: boolean; depth: boolean; normal: boolean }
   labels: 'on' | 'stillsOnly' | 'off'
   resolution?: ExportResolution
-  /** Internal destination for scene packages. */
-  packagePath?: string
+}
+
+interface SceneShotExport {
+  packagePath: string
+  frameOffset: number
+  totalFrames: number
 }
 
 export interface ExportResult {
@@ -70,7 +74,6 @@ export function exportDims(
   return { width: evenDim(height * ratio), height }
 }
 
-let sceneExportRunning = false
 
 let exportCanvas: HTMLCanvasElement | null = null
 let exportRenderer: THREE.WebGLRenderer | null = null
@@ -171,6 +174,9 @@ function buildMetadata(scene: Scene, shot: Shot, profile: GeneratorProfile): str
       ...shotFrameTiming(shot),
       fps: shot.fps,
       aspect: shot.aspect,
+      id: shot.id,
+      blockingTakeId: shot.blockingTakeId,
+      environment: shot.environment ?? scene.environment,
       sensor: shot.camera.sensorId,
       rig: shot.camera.rig,
       rigIntensity: shot.camera.rigIntensity,
@@ -246,6 +252,10 @@ export function renderRawForTest(t: number, width = 320, height = 180, doubleRen
 }
 
 export async function exportShot(opts: ExportOptions): Promise<ExportResult> {
+  return exportShotPackage(opts)
+}
+
+async function exportShotPackage(opts: ExportOptions, sceneJob?: SceneShotExport): Promise<ExportResult> {
   const s = useStore.getState()
   const doc = s.doc
   const scene = s.scene()
@@ -262,7 +272,7 @@ export async function exportShot(opts: ExportOptions): Promise<ExportResult> {
           : 'viewport not ready'
     return { ok: false, error: `Cannot export: ${missing}.` }
   }
-  if (useStore.getState().exportProgress.running || (sceneExportRunning && !opts.packagePath)) {
+  if (s.exportProgress.running && !sceneJob) {
     return { ok: false, error: 'An export is already running.' }
   }
   const profile = getProfile(opts.profileId)
@@ -270,8 +280,8 @@ export async function exportShot(opts: ExportOptions): Promise<ExportResult> {
   const timing = shotFrameTiming(shot)
   const { width, height } = exportDims(profile, shot.aspect, opts.resolution ?? 'auto')
 
-  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')
-  const pkg = opts.packagePath ?? `${folder}/exports/${sanitize(scene.name)}/Shot-${sanitize(shot.name)}/export-${stamp}`
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const pkg = sceneJob?.packagePath ?? `${folder}/exports/${sanitize(scene.name)}/Shot-${sanitize(shot.name)}/export-${stamp}`
 
   const passes: ('clean' | 'depth' | 'normal')[] = []
   if (opts.passes.clean) passes.push('clean')
@@ -287,12 +297,15 @@ export async function exportShot(opts: ExportOptions): Promise<ExportResult> {
   s.setExportProgress({
     running: true,
     label: `Exporting ${shot.name}…`,
-    frame: 0,
-    totalFrames,
-    cancelRequested: false,
+    frame: sceneJob?.frameOffset ?? 0,
+    totalFrames: sceneJob?.totalFrames ?? totalFrames,
+    ...(sceneJob ? {} : { cancelRequested: false }),
     error: undefined
   })
   const isCancelled = (): boolean => useStore.getState().exportProgress.cancelRequested
+  const setProgress = (error?: string): void => {
+    if (!sceneJob) s.setExportProgress({ running: false, error, lastPackagePath: error ? undefined : pkg })
+  }
 
   manager.suspendLive = true
   try {
@@ -311,12 +324,12 @@ export async function exportShot(opts: ExportOptions): Promise<ExportResult> {
         height,
         opts.labels === 'on',
         (f) => {
-          s.setExportProgress({ frame: done + f, label: `Rendering ${suffix} pass…` })
+          s.setExportProgress({ frame: (sceneJob?.frameOffset ?? 0) + done + f, label: `Rendering ${shot.name} / ${suffix}…` })
         },
         isCancelled
       )
       if (!result.ok) {
-        s.setExportProgress({ running: false, error: result.error })
+        setProgress(result.error)
         return { ok: false, error: result.error }
       }
       if (pass === 'clean') cleanVideo = path
@@ -387,19 +400,15 @@ export async function exportShot(opts: ExportOptions): Promise<ExportResult> {
     )
 
     const cancelled = isCancelled()
-    s.setExportProgress({
-      running: false,
-      lastPackagePath: cancelled ? undefined : pkg,
-      error: cancelled ? 'cancelled' : undefined
-    })
+    setProgress(cancelled ? 'cancelled' : undefined)
     if (cancelled) return { ok: false, error: 'cancelled' }
     return { ok: true, packagePath: pkg }
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e)
-    s.setExportProgress({ running: false, error })
+    setProgress(error)
     return { ok: false, error }
   } finally {
-    if (isCancelled()) s.setExportProgress({ running: false, error: 'cancelled' })
+    if (isCancelled()) setProgress('cancelled')
     manager.suspendLive = false
   }
 }
@@ -493,7 +502,7 @@ export async function exportAnimatic(
 export async function exportScene(opts: ExportOptions): Promise<ExportResult> {
   const s = useStore.getState(), scene = s.scene(), manager = getSceneManager()
   if (!scene?.shots.length || !s.projectFolder || !manager) return { ok: false, error: 'No scene or viewport.' }
-  if (sceneExportRunning || s.exportProgress.running) return { ok: false, error: 'An export is already running.' }
+  if (s.exportProgress.running) return { ok: false, error: 'An export is already running.' }
   if (!opts.passes.clean) return { ok: false, error: 'Scene montage requires clean video.' }
   if (new Set(scene.shots.map((sh) => `${sh.aspect}@${sh.fps}`)).size !== 1) return { ok: false, error: 'All scene shots must have the same aspect and fps.' }
   const root = `${s.projectFolder}/exports/${sanitize(scene.name)}/scene-${new Date().toISOString().replace(/[:.]/g, '-')}`
@@ -501,6 +510,7 @@ export async function exportScene(opts: ExportOptions): Promise<ExportResult> {
   const clips: string[] = []
   const timeline = sceneFrameTiming(scene.shots)
   const entries = timeline.shots.map(({ shot, ...timing }, i) => ({
+    id: shot.id,
     name: shot.name,
     folder: `${String(i + 1).padStart(2, '0')}-${sanitize(shot.name)}`,
     ...timing
@@ -511,15 +521,25 @@ export async function exportScene(opts: ExportOptions): Promise<ExportResult> {
   sheet.height = Math.max(1, scene.shots.length - 1) * (cellH + captionH)
   const ctx = sheet.getContext('2d')!
   ctx.fillStyle = '#171717'; ctx.fillRect(0, 0, sheet.width, sheet.height)
-  sceneExportRunning = true
+  const passCount = Object.values(opts.passes).filter(Boolean).length
+  const totalFrames = entries.reduce((sum, entry) => sum + entry.frameCount, 0) * passCount
+  let frameOffset = 0
+  let error: string | undefined
+  const checkCancelled = (): void => {
+    if (useStore.getState().exportProgress.cancelRequested) throw new Error('cancelled')
+  }
+  s.setExportProgress({ running: true, cancelRequested: false, frame: 0, totalFrames, label: 'Preparing scene…', error: undefined })
   try {
     for (let i = 0; i < scene.shots.length; i++) {
       const shot = scene.shots[i]!, entry = entries[i]!
       const { folder, lastFrameTime } = entry
-      s.selectShot(shot.id); s.setTime(0)
+      useStore.setState({ shotId: shot.id, time: 0, playing: false })
       await new Promise((r) => setTimeout(r, 50))
-      const res = await exportShot({ ...opts, packagePath: `${root}/${folder}` })
+      checkCancelled()
+      const res = await exportShotPackage(opts, { packagePath: `${root}/${folder}`, totalFrames, frameOffset })
       if (!res.ok) throw new Error(res.error)
+      frameOffset += entry.frameCount * passCount
+      checkCancelled()
       const video = getProfile(opts.profileId).id === 'seedance-2.5-marcos' ? MARCOS_REFERENCE : `${sanitize(shot.name)}_reference.mp4`
       clips.push(`${root}/${folder}/${video}`)
       const { canvas, renderer } = getExportRenderer()
@@ -533,7 +553,9 @@ export async function exportScene(opts: ExportOptions): Promise<ExportResult> {
         ctx.fillText(`${shot.name} / ${edge} / ${t.toFixed(2)} s`, col * cellW + 12, row * (cellH + captionH) + cellH + 28)
       }
     }
+    s.setExportProgress({ label: 'Writing montage…' })
     const concat = await window.blockout.exportConcat(`${root}/montaje.mp4`, clips, entries.map(entry => entry.duration))
+    checkCancelled()
     if (!concat.ok) throw new Error(concat.error)
     if (scene.shots.length === 1) {
       ctx.fillStyle = '#ffffff'; ctx.font = '22px sans-serif'; ctx.fillText('One shot: no cuts.', 20, 40)
@@ -553,15 +575,15 @@ export async function exportScene(opts: ExportOptions): Promise<ExportResult> {
       { path: 'manifest.json', purpose: 'Shot order, frame timing and offsets in the montage.' },
       ...entries.map(entry => ({ path: `${entry.folder}/README.txt`, purpose: `Package contents and attachment roles for ${entry.name}.` }))
     ]))
+    checkCancelled()
     s.setExportProgress({ lastPackagePath: root })
     return { ok: true, packagePath: root }
   } catch (e) {
-    return { ok: false, packagePath: root, error: e instanceof Error ? e.message : String(e) }
+    error = e instanceof Error ? e.message : String(e)
+    return { ok: false, packagePath: root, error }
   } finally {
-    if (originalShot) s.selectShot(originalShot)
-    s.setTime(originalTime)
-    s.setPlaying(originalPlaying)
-    sceneExportRunning = false
+    useStore.setState({ shotId: originalShot, time: originalTime, playing: originalPlaying })
+    s.setExportProgress({ running: false, error })
   }
 }
 

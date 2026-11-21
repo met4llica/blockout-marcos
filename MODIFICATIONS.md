@@ -41,3 +41,10 @@ distribution review, and the ordinary complete third-party compliance review.
 - Video and still prompts share scene and lighting. Timing beats preserve changes in travel, pauses, turns, named motion presets, and the camera position relative to the direction of travel.
 - Continuity cards support text-only instructions and optional subject assignments through the Continuity inspector. Older cards remain readable and can be assigned in the inspector.
 - Export timing follows encoded frame count across prompts, guides, montage cuts, metadata, and subtitles. Package READMEs list the exported files and their attachment roles.
+
+## Marcos adaptation, Tanda B
+
+- MCP clients can create, reopen and save projects by path and navigate or reorder shots by stable ID. Reordering preserves the active selection. Opening or creating over unsaved edits requires explicit consent.
+- `new_shot` supports independent continuation from the active shot’s last exported frame. It captures world positions, headings, procedural and keyframed poses, the camera pose and lens, and shot-local lighting. Shared coverage remains available. Projects without continuation fields retain their existing behavior.
+- Shot and scene exports have session-scoped job IDs, status, cancellation, and recoverable results. An optional client-supplied job ID makes retries idempotent. Scene exports lock edits through the montage and restore the original selection and playhead.
+- The MCP regression exercises the stdio bridge from project creation through three vertical shots and a frame-counted montage. It checks both cuts, export references, invalid input, cancellation, and reconnecting after a client timeout.

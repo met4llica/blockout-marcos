@@ -42,15 +42,40 @@ const PROTOCOL_VERSION = '2024-11-05'
 // Each tool name maps to a control action of the SAME name; the tool's input
 // object is passed through verbatim as that action's params.
 const TOOLS = [
+  ...['create_project', 'open_project'].map((name) => ({
+    name,
+    description: name === 'create_project' ? 'Create and save a new project at an absolute .blockout folder path.' : 'Open the saved project.json at an absolute project folder path.',
+    inputSchema: { type: 'object', properties: {
+      path: { type: 'string' },
+      ...(name === 'create_project' ? { name: { type: 'string' } } : {}),
+      discardUnsaved: { type: 'boolean', default: false }
+    }, required: ['path'], additionalProperties: false }
+  })),
+  { name: 'save_project', description: 'Save the current project.json.', inputSchema: { type: 'object', additionalProperties: false } },
+  { name: 'list_shots', description: 'List shots in scene order with stable IDs and the active shot ID.', inputSchema: { type: 'object', additionalProperties: false } },
+  { name: 'select_shot', description: 'Select a shot by ID and reset its playhead.', inputSchema: {
+    type: 'object', properties: { shotId: { type: 'string' } }, required: ['shotId'], additionalProperties: false
+  } },
+  { name: 'reorder_shots', description: 'Set scene order with a complete permutation of shot IDs.', inputSchema: {
+    type: 'object', properties: { shotIds: { type: 'array', items: { type: 'string' }, uniqueItems: true } }, required: ['shotIds'], additionalProperties: false
+  } },
   ...['export_shot', 'export_scene'].map((name) => ({
     name,
-    description: name === 'export_scene' ? 'Export every shot in order, montage and labelled cut comparisons. Returns packagePath. Requires clean pass; uniform aspect/fps.' : 'Export active shot and return packagePath.',
+    description: name === 'export_scene' ? 'Start an export job for the ordered scene and montage. Requires clean pass and matching aspect/fps.' : 'Start an export job for the active shot.',
     inputSchema: { type: 'object', properties: {
+      jobId: { type: 'string', description: 'Optional caller-supplied ID for idempotent retries. Omit to generate an ID.' },
+      wait: { type: 'boolean', default: false, description: 'Wait for the terminal result instead of returning the job immediately.' },
       profileId: { type: 'string', default: 'seedance-2.5-marcos' },
       resolution: { type: 'string', enum: ['auto', '720p', '1080p'] },
       passes: { type: 'object', properties: { clean: { type: 'boolean' }, depth: { type: 'boolean' }, normal: { type: 'boolean' } }, additionalProperties: false }
-    } }
+    }, additionalProperties: false }
   })),
+  ...['export_status', 'export_cancel'].map((name) => ({
+    name,
+    description: name === 'export_status' ? 'Read export progress or the terminal result by jobId.' : 'Request cancellation of an export job by jobId.',
+    inputSchema: { type: 'object', properties: { jobId: { type: 'string' } }, required: ['jobId'], additionalProperties: false }
+  })),
+  { name: 'list_export_jobs', description: 'List recoverable export jobs for this running Blockout session.', inputSchema: { type: 'object', additionalProperties: false } },
   {
     name: 'get_state',
     description:
@@ -126,9 +151,12 @@ const TOOLS = [
         x: { type: 'number', description: 'X in meters (+X right).' },
         z: { type: 'number', description: 'Z in meters (-Z away).' },
         time: { type: 'number', description: 'Time of the mark in seconds.' },
+        y: { type: 'number', description: 'Height in meters.' },
+        arriveHeadingDeg: { type: 'number', description: 'Heading on arrival, in degrees.' },
+        joints: { type: 'object', additionalProperties: { type: 'number' }, description: 'Joint offsets in radians, including headY for gaze.' },
+        attachTo: { type: 'string', description: 'Optional entity ID to ride after arriving.' },
         gait: {
           type: 'string',
-          enum: ['walk', 'jog', 'run', 'stand'],
           description: 'Movement style approaching this mark.'
         }
       },
@@ -172,18 +200,19 @@ const TOOLS = [
         sound: { type: 'string', description: 'Sound instructions saved on the shot.' },
         exclusions: { type: 'string', description: 'Text after No, saved on the shot.' },
         scene: { type: 'string', description: 'Location and lighting text for the Scene block of the prompt (replaces the light read from the 3D scene).' },
-        aspect: { type: 'string', description: 'Aspect ratio, e.g. "16:9", "9:16", "2.39:1".' },
-        fps: { type: 'number', description: 'Frames per second.' }
+        aspect: { type: 'string', enum: ['16:9', '9:16', '2.39:1', '4:3', '1:1'] },
+        fps: { type: 'number', enum: [24, 25, 30] },
+        lighting: { type: 'string', enum: ['day', 'goldenHour', 'night', 'interiorWarm', 'interiorCool', 'club', 'middaySky', 'goldenHourSky', 'blueHourSky'], description: 'Shot-local lighting preset.' }
       },
       additionalProperties: false
     }
   },
   {
     name: 'new_shot',
-    description: 'Create a new shot in the current scene (same blocking, fresh camera). Returns the new shot.',
+    description: 'Create a shot with shared blocking or continue independently from the active shot’s last exported frame.',
     inputSchema: {
       type: 'object',
-      properties: { name: { type: 'string', description: 'Optional name for the new shot.' } },
+      properties: { name: { type: 'string' }, mode: { type: 'string', enum: ['shared', 'continuation'], default: 'shared' } },
       additionalProperties: false
     }
   },

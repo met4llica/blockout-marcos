@@ -403,12 +403,13 @@ function ScanInspector({ scene, scanId }: { scene: Scene; scanId: string }): JSX
 function SceneInspector({ scene, shot }: { scene: Scene; shot: Shot }): JSX.Element {
   const mode = useStore((s) => s.mode)
   const mutate = useMutate()
-  const env = scene.environment
+  const env = shot.environment ?? scene.environment
 
   const setEnv = (label: string, fn: (e: Scene['environment']) => void): void => {
     mutate(label, (doc) => {
       const sc = findScene(doc, scene.id)
-      if (sc) fn(sc.environment)
+      const active = findShotOrDraft(doc, scene.id, shot.id)
+      if (sc) fn(active?.environment ?? sc.environment)
     })
   }
 

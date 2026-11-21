@@ -132,6 +132,8 @@ export interface ActorMark extends MarkBase {
    * (shoulderLX, elbowR, torsoX, headY, …). Missing keys read as 0.
    */
   joints?: Record<string, number>
+  /** Procedural animation sample carried across a cut, held until departure. */
+  poseSample?: { time: number; distanceTravelled: number; speed: number }
   /** Preset for the transition from the previous keyframe, for prompt descriptions. */
   motionPresetId?: string
   /**
@@ -217,6 +219,8 @@ export interface Shot {
   fps: number
   aspect: AspectId
   blockingTakeId: string
+  /** Shot-local lighting override, otherwise inherit the scene environment. */
+  environment?: SceneEnvironment
   /** The ACTIVE camera (playback + export always use this one). */
   camera: ShotCamera
   /** Name of the active camera: 'A', 'B', 'C'… (default 'A'). */
@@ -327,6 +331,7 @@ export interface EntityState {
   speed: number
   /** Interpolated per-joint pose offsets from the marks (radians). */
   joints?: Record<string, number>
+  animationTime?: number
 }
 
 /** Result of evaluating the camera at time t (rig noise already applied). */

@@ -25,12 +25,14 @@ const CONFIG_DIR = resolveConfigDir()
 const DISCOVERY_FILE = resolveConfigPath('control.json')
 const MAX_BODY = 10 * 1024 * 1024 // 10 MB
 const CONTROL_PROTOCOL_VERSION = 1
-const CONTROL_CAPABILITIES = ['health', 'rpc', 'set_reference', 'motion-handoff-v1'] as const
+const CONTROL_CAPABILITIES = ['health', 'rpc', 'set_reference', 'motion-handoff-v1', 'project-navigation', 'shot-continuation', 'export-jobs'] as const
 
 // Per-action timeouts: rendering/exporting legitimately take longer.
-function timeoutForAction(action: string): number {
-  if (action === 'export_scene') return 3_600_000
-  if (action === 'export_shot') return 600_000
+function timeoutForAction(action: string, params: unknown): number {
+  if ((params as { wait?: unknown } | null)?.wait === true) {
+    if (action === 'export_scene') return 3_600_000
+    if (action === 'export_shot') return 600_000
+  }
   if (action === 'screenshot') return 120_000
   return 30_000
 }
@@ -56,7 +58,7 @@ export async function startControlServer(getWindow: () => BrowserWindow | null):
       const timer = setTimeout(() => {
         pending.delete(id)
         resolve({ ok: false, error: 'timeout — is the app busy?' })
-      }, timeoutForAction(action))
+      }, timeoutForAction(action, params))
       pending.set(id, { resolve, timer })
       win.webContents.send('control:invoke', id, action, params ?? {})
     })
@@ -115,6 +117,7 @@ export async function startControlServer(getWindow: () => BrowserWindow | null):
           return
         }
         void invoke(parsed.action, parsed.params).then((result) => {
+          if (res.destroyed) return
           if (result.error === 'timeout — is the app busy?') {
             send(504, result)
           } else {

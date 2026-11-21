@@ -56,13 +56,13 @@ export function facingDescription(cam: ShotState['camera'], e: ShotState['entiti
   if (deg < 160) return `in a rear three-quarter view, turned toward ${side}`
   return 'seen from behind'
 }
-export function locationLight(scene: Scene): string {
+export function locationLight(scene: Scene, environment = scene.environment): string {
   const locations = scene.entities.filter(e => assetSpec(e.assetId).category === 'environment').map(e=>e.label?.text||e.name)
-  const lighting = scene.environment.lighting
+  const lighting = environment.lighting
   const time = lighting==='interiorWarm'?'warm practical interior lighting':lighting==='interiorCool'?'cool interior lighting':lighting==='club'?'colored nightclub lighting':/golden/i.test(lighting)?'warm late-afternoon golden-hour light':/blue/i.test(lighting)?'cool twilight':/night/i.test(lighting)?'night lighting':'natural daylight'
-  return `Location: ${locations.join(', ') || 'the set in the assigned location reference'}. Lighting: ${time}${scene.environment.fog>0?', with atmospheric haze':''}.`
+  return `Location: ${locations.join(', ') || 'the set in the assigned location reference'}. Lighting: ${time}${environment.fog>0?', with atmospheric haze':''}.`
 }
 
 export function shotLocationLight(scene: Scene, shot: Shot): string {
-  return shot.promptSettings?.scene?.trim() || locationLight(scene)
+  return shot.promptSettings?.scene?.trim() || locationLight(scene, shot.environment)
 }

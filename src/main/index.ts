@@ -7,8 +7,9 @@
 
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron'
 import { spawn, type ChildProcess } from 'child_process'
-import { mkdir, readFile, writeFile, copyFile, stat, rm } from 'fs/promises'
-import { join, dirname, basename, extname, resolve, sep } from 'path'
+import { mkdir, readFile, writeFile, copyFile, stat, rm, rename, rmdir } from 'fs/promises'
+import { join, dirname, basename, extname, isAbsolute, resolve, sep } from 'path'
+import { randomUUID } from 'crypto'
 import { registerPresetsIpc } from './presets'
 import { startControlServer } from './control'
 import { friendlyFfmpegError, resolveFfmpeg, terminateProcessTree } from './ffmpeg'
@@ -115,11 +116,37 @@ ipcMain.handle('dialog:pickFile', async (_e, filters: { name: string; extensions
   return result.filePaths[0]
 })
 
+async function writeProjectFile(folder: string, json: string): Promise<void> {
+  const temp = join(folder, `.project-${randomUUID()}.tmp`)
+  try {
+    await writeFile(temp, json, 'utf-8')
+    await rename(temp, join(folder, 'project.json'))
+  } finally {
+    await rm(temp, { force: true }).catch(() => {})
+  }
+}
+
+ipcMain.handle('project:create', async (_e, folder: string, json: string) => {
+  if (!isAbsolute(folder) || extname(folder).toLowerCase() !== '.blockout') {
+    throw new Error('path must be an absolute .blockout folder path.')
+  }
+  try {
+    await mkdir(folder)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`Project path already exists: ${folder}`)
+    throw e
+  }
+  try {
+    await writeProjectFile(folder, json)
+  } catch (error) {
+    await rmdir(folder).catch(() => {})
+    throw error
+  }
+})
+
 ipcMain.handle('project:save', async (_e, folder: string, json: string) => {
   await mkdir(folder, { recursive: true })
-  // Atomic-ish write: temp file then rename would be ideal; write+fsync is
-  // acceptable here since autosave keeps a rolling backup too.
-  await writeFile(join(folder, 'project.json'), json, 'utf-8')
+  await writeProjectFile(folder, json)
   return true
 })
 
@@ -130,6 +157,7 @@ ipcMain.handle('project:saveBackup', async (_e, folder: string, json: string) =>
 })
 
 ipcMain.handle('project:load', async (_e, folder: string) => {
+  if (!isAbsolute(folder)) throw new Error('path must be an absolute project folder path.')
   const main = join(folder, 'project.json')
   const backup = join(folder, '.autosave', 'project.autosave.json')
   const out: {

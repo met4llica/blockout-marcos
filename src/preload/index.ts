@@ -20,6 +20,7 @@ export interface BlockoutAPI {
   openProjectDialog(): Promise<string | null>
   pickFile(filters: { name: string; extensions: string[] }[]): Promise<string | null>
   saveProject(folder: string, json: string): Promise<boolean>
+  createProjectAtPath(folder: string, json: string): Promise<void>
   saveBackup(folder: string, json: string): Promise<boolean>
   loadProject(folder: string): Promise<{
     json: string | null
@@ -99,6 +100,7 @@ const api: BlockoutAPI = {
   openProjectDialog: () => ipcRenderer.invoke('dialog:openProject'),
   pickFile: (filters) => ipcRenderer.invoke('dialog:pickFile', filters),
   saveProject: (folder, json) => ipcRenderer.invoke('project:save', folder, json),
+  createProjectAtPath: (folder, json) => ipcRenderer.invoke('project:create', folder, json),
   saveBackup: (folder, json) => ipcRenderer.invoke('project:saveBackup', folder, json),
   loadProject: (folder) => ipcRenderer.invoke('project:load', folder),
   importAsset: (folder, sourcePath) => ipcRenderer.invoke('project:importAsset', folder, sourcePath),

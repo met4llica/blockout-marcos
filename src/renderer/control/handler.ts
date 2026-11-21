@@ -7,16 +7,18 @@
  * does is undoable, autosaved, and visible live.
  */
 
-import { useStore } from '../store'
+import { currentProjectJson, useStore } from '../store'
 import { ASSET_CATALOG, assetSpec } from '@engine/assets'
-import { createActorMark, createCameraMark } from '@engine/schema'
+import { createActorMark, createCameraMark, createProject, serializeProject } from '@engine/schema'
 import { newId } from '@engine/ids'
-import { exportShot, exportScene, renderStillPngForTest, type ExportOptions } from '../export/exporter'
-import { getProfile } from '@engine/profiles'
+import { renderStillPngForTest } from '../export/exporter'
+import { ShotEvaluator } from '@engine/evaluate'
+import { GAITS } from '@engine/gaits'
 import { getSceneManager } from '../export/scene-access'
-import type { AspectId, GaitId } from '@engine/types'
+import type { AspectId, GaitId, LightingPresetId, Scene, Shot } from '@engine/types'
 import type { ChoreoKind, FormationId, RoutineSpec } from '@engine/choreography'
 import type { FramingKind } from '../bus'
+import { cancelExportJob, exportBusy, exportStatus, listExportJobs, startExportJob } from './export-jobs'
 
 type Params = Record<string, unknown>
 type ControlResult = { ok: boolean; data?: unknown; error?: string }
@@ -41,9 +43,57 @@ function requireManager(): NonNullable<ReturnType<typeof getSceneManager>> {
 
 function requireDoc(): void {
   if (!useStore.getState().doc) {
-    throw new Error('No project open — create or open a project in the app first.')
+    throw new Error('No project open. Call create_project or open_project.')
   }
 }
+
+function requireShot(): Shot {
+  requireDoc()
+  const shot = useStore.getState().shot()
+  if (!shot) throw new Error('No active shot. Call list_shots and select_shot, or create a shot with new_shot.')
+  return shot
+}
+
+function shotOrDraft(scene: Scene | undefined, shotId: string | null): Shot | undefined {
+  return scene?.shots.find((item) => item.id === shotId) ?? scene?.drafts?.find((item) => item.id === shotId)
+}
+
+function numberParam(params: Params, key: string): number | undefined {
+  const value = flt(params, key)
+  if (value === undefined && params[key] !== undefined) throw new Error(`${key} must be a finite number.`)
+  return value
+}
+
+function textParam(params: Params, key: string): string | undefined {
+  const value = str(params, key)
+  if (value === undefined && params[key] !== undefined) throw new Error(`${key} must be a string.`)
+  return value
+}
+
+function markTime(params: Params, shot: Shot): number {
+  const time = numberParam(params, 'time') ?? 0
+  if (time < 0 || time > shot.duration) throw new Error(`time must be between 0 and the shot duration (${shot.duration} s).`)
+  return time
+}
+
+const aspects: readonly AspectId[] = ['16:9', '9:16', '2.39:1', '4:3', '1:1']
+const lightingPresets: readonly LightingPresetId[] = ['day', 'goldenHour', 'night', 'interiorWarm', 'interiorCool', 'club', 'middaySky', 'goldenHourSky', 'blueHourSky']
+let projectOperation = false
+let pendingEdits = 0
+
+const projectActions = new Set(['create_project', 'open_project', 'save_project'])
+const editActions = new Set([
+  'select_shot', 'reorder_shots', 'new_shot', 'set_shot', 'add_entity', 'move_entity', 'delete_entity',
+  'add_actor_mark', 'add_camera_mark', 'clear_camera_marks', 'apply_framing', 'apply_camera_move',
+  'set_track_subject', 'apply_action_preset', 'spawn_sequence', 'spawn_choreography', 'choreograph_entities',
+  'import_scan', 'set_scan_transform', 'remove_scan', 'snap_to_ground', 'set_time', 'play', 'stop', 'set_reference',
+  'save_preset', 'apply_preset', 'screenshot'
+])
+const shotActions = new Set([
+  'set_shot', 'add_actor_mark', 'add_camera_mark', 'clear_camera_marks', 'apply_framing', 'apply_camera_move',
+  'set_track_subject', 'apply_action_preset', 'spawn_sequence', 'spawn_choreography', 'choreograph_entities',
+  'set_time', 'play', 'set_reference', 'screenshot'
+])
 
 function summary(): unknown {
   const s = useStore.getState()
@@ -52,13 +102,15 @@ function summary(): unknown {
   const take = scene?.blocking.find((b) => b.id === shot?.blockingTakeId)
   return {
     project: s.doc?.name ?? null,
+    projectId: s.doc?.id ?? null,
+    projectPath: s.projectFolder,
     mode: s.mode,
     time: s.time,
     scene: scene
       ? {
           id: scene.id,
           name: scene.name,
-          lighting: scene.environment.lighting,
+          lighting: (shot?.environment ?? scene.environment).lighting,
           entities: scene.entities.map((e) => ({
             id: e.id,
             name: e.name,
@@ -90,6 +142,10 @@ function summary(): unknown {
           duration: shot.duration,
           fps: shot.fps,
           aspect: shot.aspect,
+          blockingTakeId: shot.blockingTakeId,
+          environment: shot.environment ?? scene?.environment,
+          actorMarks: take?.tracks ?? [],
+          evaluated: scene ? new ShotEvaluator(scene, shot).evaluate(s.time) : undefined,
           camera: shot.cameraName ?? 'A',
           cameraMarks: shot.camera.marks.map((m, i) => ({
             index: i + 1,
@@ -146,8 +202,78 @@ async function execute(action: string, params: Params): Promise<unknown> {
   const s = useStore.getState()
   switch (action) {
     case 'get_state':
-      requireDoc()
       return summary()
+
+    case 'create_project':
+    case 'open_project': {
+      const path = textParam(params, 'path')?.trim()
+      if (!path) throw new Error('path is required and must be an absolute project folder path.')
+      const discard = params.discardUnsaved ?? false
+      if (typeof discard !== 'boolean') throw new Error('discardUnsaved must be a boolean.')
+      if (s.dirty && !discard) throw new Error('The current project has unsaved edits. Call save_project or explicitly set discardUnsaved.')
+      let json: string
+      if (action === 'create_project') {
+        const name = textParam(params, 'name')?.trim() ?? path.split(/[\\/]/).at(-1)?.replace(/\.blockout$/i, '')
+        if (!name) throw new Error('Project name must not be empty.')
+        json = serializeProject(createProject(name))
+        await window.blockout.createProjectAtPath(path, json)
+      } else {
+        const loaded = await window.blockout.loadProject(path)
+        if (!loaded.json) throw new Error(`No project.json found at ${path}.`)
+        json = loaded.json
+      }
+      const current = useStore.getState()
+      if (current.doc !== s.doc && current.dirty && !discard) throw new Error('The current project was edited during the request. Save it before switching projects.')
+      if (!s.loadFromJson(path, json)) throw new Error(`Invalid project.json at ${path}.`)
+      return summary()
+    }
+
+    case 'save_project': {
+      requireDoc()
+      const json = currentProjectJson()
+      if (!s.projectFolder || !json) throw new Error('No project folder to save.')
+      if (!await window.blockout.saveProject(s.projectFolder, json)) throw new Error('Could not save project.json.')
+      if (useStore.getState().doc === s.doc) s.markSaved()
+      return { path: s.projectFolder, projectId: s.doc?.id }
+    }
+
+    case 'list_shots': {
+      requireDoc()
+      const scene = s.scene()
+      if (!scene) throw new Error('No active scene.')
+      return {
+        sceneId: scene.id,
+        activeShotId: s.shotId,
+        shots: scene.shots.map(({ id, name, duration, fps, aspect, blockingTakeId }) => ({ id, name, duration, fps, aspect, blockingTakeId }))
+      }
+    }
+
+    case 'select_shot': {
+      requireDoc()
+      const shotId = textParam(params, 'shotId')
+      if (!shotId) throw new Error('shotId is required.')
+      if (!s.scene()?.shots.some((shot) => shot.id === shotId)) throw new Error(`Unknown shotId "${shotId}" in the active scene.`)
+      s.selectShot(shotId)
+      s.setSelection(null)
+      return { shotId }
+    }
+
+    case 'reorder_shots': {
+      requireDoc()
+      const scene = s.scene()
+      if (!scene) throw new Error('No active scene.')
+      const { shotIds } = params
+      const shots = new Map(scene.shots.map((shot) => [shot.id, shot]))
+      if (!Array.isArray(shotIds) || shotIds.length !== shots.size || new Set(shotIds).size !== shots.size || shotIds.some((id) => !shots.has(id))) {
+        throw new Error('shotIds must contain every shot ID in the active scene exactly once.')
+      }
+      s.mutate('agent: reorder shots', (doc) => {
+        const target = doc.scenes.find((item) => item.id === scene.id)!
+        const byId = new Map(target.shots.map((shot) => [shot.id, shot]))
+        target.shots = shotIds.map((id) => byId.get(id)!)
+      })
+      return { shotIds }
+    }
 
     case 'list_assets': {
       const cat = str(params, 'category')
@@ -160,6 +286,7 @@ async function execute(action: string, params: Params): Promise<unknown> {
 
     case 'add_entity': {
       requireDoc()
+      if (!s.scene()) throw new Error('No active scene.')
       const assetId = str(params, 'assetId') ?? ''
       if (!ASSET_CATALOG.some((a) => a.id === assetId)) {
         throw new Error(`Unknown assetId "${assetId}" — call list_assets for valid ids.`)
@@ -228,112 +355,127 @@ async function execute(action: string, params: Params): Promise<unknown> {
     }
 
     case 'add_actor_mark': {
-      requireDoc()
-      const entityId = str(params, 'entityId') ?? ''
-      const time = flt(params, 'time') ?? 0
-      const x = flt(params, 'x') ?? 0
-      const z = flt(params, 'z') ?? 0
-      const y = flt(params, 'y') ?? 0
-      const gaitParam = str(params, 'gait') as GaitId | undefined
-      let ok = false
+      const shot = requireShot()
+      const scene = s.scene()!
+      const entityId = textParam(params, 'entityId')
+      if (!entityId || !scene.entities.some((e) => e.id === entityId)) throw new Error(`No entity "${entityId ?? ''}" in the current scene.`)
+      const take = scene.blocking.find((item) => item.id === shot.blockingTakeId)
+      if (!take) throw new Error('The active shot has no blocking take.')
+      const time = markTime(params, shot)
+      const x = numberParam(params, 'x') ?? 0
+      const y = numberParam(params, 'y') ?? 0
+      const z = numberParam(params, 'z') ?? 0
+      const gait = textParam(params, 'gait') as GaitId | undefined
+      if (gait !== undefined && !Object.hasOwn(GAITS, gait)) throw new Error(`Unknown gait "${gait}".`)
+      const heading = numberParam(params, 'arriveHeadingDeg')
+      const attachTo = textParam(params, 'attachTo')
+      if (attachTo !== undefined && (attachTo === entityId || !scene.entities.some((entity) => entity.id === attachTo))) {
+        throw new Error('attachTo must be the ID of another entity in the active scene.')
+      }
+      const { joints } = params
+      if (joints !== undefined && (!joints || typeof joints !== 'object' || Array.isArray(joints) ||
+          !Object.values(joints).every((value) => typeof value === 'number' && Number.isFinite(value)))) {
+        throw new Error('joints must be an object mapping joint names to finite radians.')
+      }
+      let markId = ''
       s.mutate('agent: actor mark', (doc) => {
-        const scene = doc.scenes.find((sc) => sc.id === useStore.getState().sceneId)
-        const shot = scene?.shots.find((sh) => sh.id === useStore.getState().shotId)
-        const take = scene?.blocking.find((b) => b.id === shot?.blockingTakeId)
-        if (!scene || !take || !scene.entities.some((e) => e.id === entityId)) return
-        let track = take.tracks.find((t) => t.entityId === entityId)
+        const target = doc.scenes.find((item) => item.id === scene.id)!.blocking.find((item) => item.id === take.id)!
+        let track = target.tracks.find((t) => t.entityId === entityId)
         if (!track) {
           track = { entityId, marks: [] }
-          take.tracks.push(track)
+          target.tracks.push(track)
         }
-        // A lone mark is a position, not a walk: default to standing until a second mark exists.
-        const gait: GaitId = gaitParam ?? (track.marks.length === 0 ? 'stand' : 'walk')
-        track.marks.push(createActorMark({ x, y, z }, time, gait))
-        ok = true
+        const mark = createActorMark({ x, y, z }, time, gait ?? (track.marks.length === 0 ? 'stand' : 'walk'))
+        if (heading !== undefined) mark.arriveHeading = toRad(heading)
+        if (joints !== undefined) mark.joints = joints as Record<string, number>
+        if (attachTo !== undefined) mark.attachTo = attachTo
+        track.marks.push(mark)
+        markId = mark.id
       })
-      if (!ok) throw new Error(`No entity "${entityId}" in the current scene.`)
-      return { added: true }
+      return { added: true, markId }
     }
 
     case 'add_camera_mark': {
-      requireDoc()
+      const shot = requireShot()
+      const focal = numberParam(params, 'focalLength') ?? 35
+      if (focal <= 0) throw new Error('focalLength must be greater than zero.')
       const mark = createCameraMark(
-        { x: flt(params, 'x') ?? 0, y: flt(params, 'y') ?? 1.6, z: flt(params, 'z') ?? 4 },
-        flt(params, 'time') ?? 0,
-        toRad(flt(params, 'panDeg') ?? 0),
-        toRad(flt(params, 'tiltDeg') ?? 0),
-        flt(params, 'focalLength') ?? 35
+        { x: numberParam(params, 'x') ?? 0, y: numberParam(params, 'y') ?? 1.6, z: numberParam(params, 'z') ?? 4 },
+        markTime(params, shot),
+        toRad(numberParam(params, 'panDeg') ?? 0),
+        toRad(numberParam(params, 'tiltDeg') ?? 0),
+        focal
       )
       s.mutate('agent: camera mark', (doc) => {
-        const scene = doc.scenes.find((sc) => sc.id === useStore.getState().sceneId)
-        const shot = scene?.shots.find((sh) => sh.id === useStore.getState().shotId)
-        shot?.camera.marks.push(mark)
+        const active = doc.scenes.find((scene) => scene.id === s.sceneId)!
+        shotOrDraft(active, shot.id)!.camera.marks.push(mark)
       })
-      return { added: true }
+      return { added: true, markId: mark.id }
     }
 
     case 'clear_camera_marks':
-      requireDoc()
+      requireShot()
       s.clearCameraMarks()
       return { cleared: true }
 
+    case 'export_status':
+      return exportStatus(params.jobId)
+
+    case 'export_cancel':
+      return cancelExportJob(params.jobId)
+
+    case 'list_export_jobs':
+      return listExportJobs()
+
     case 'export_shot':
-    case 'export_scene': {
-      requireDoc()
-      const profileId = str(params, 'profileId') ?? 'seedance-2.5-marcos'
-      if (getProfile(profileId).id !== profileId) throw new Error('Unknown profileId.')
-      const raw = params.passes as Record<string, unknown> | undefined
-      const passes = { clean: raw?.clean !== false, depth: raw?.depth === true, normal: raw?.normal === true }
-      if (!Object.values(passes).some(Boolean)) throw new Error('Select at least one pass.')
-      if (action === 'export_scene' && !passes.clean) throw new Error('export_scene requires the clean pass for montage.')
-      const resolution = str(params, 'resolution') ?? 'auto'
-      if (!['auto', '720p', '1080p'].includes(resolution)) throw new Error('Invalid resolution.')
-      const opts: ExportOptions = { profileId, passes, labels: 'off', resolution: resolution as ExportOptions['resolution'] }
-      const result = await (action === 'export_scene' ? exportScene(opts) : exportShot(opts))
-      if (!result.ok) throw new Error(result.error)
-      return result
-    }
+    case 'export_scene':
+      return startExportJob(action, params, pendingEdits > 0 || projectOperation)
 
     case 'set_shot': {
-      requireDoc()
+      const shot = requireShot()
+      const name = textParam(params, 'name')?.trim()
+      if (name === '') throw new Error('name must not be empty.')
+      const duration = numberParam(params, 'duration')
+      if (duration !== undefined && (duration < 0.5 || duration > 600)) throw new Error('duration must be between 0.5 and 600 seconds.')
+      const fps = numberParam(params, 'fps')
+      if (fps !== undefined && fps !== 24 && fps !== 25 && fps !== 30) throw new Error('fps must be 24, 25, or 30.')
+      const aspect = textParam(params, 'aspect') as AspectId | undefined
+      if (aspect !== undefined && !aspects.includes(aspect)) throw new Error(`aspect must be one of ${aspects.join(', ')}.`)
+      const lighting = textParam(params, 'lighting') as LightingPresetId | undefined
+      if (lighting !== undefined && !lightingPresets.includes(lighting)) throw new Error(`lighting must be one of ${lightingPresets.join(', ')}.`)
+      const prompt = Object.fromEntries(['references', 'sound', 'exclusions', 'scene'].flatMap((key) => {
+        const value = textParam(params, key)
+        return value === undefined ? [] : [[key, value]]
+      }))
+      if ([name, duration, fps, aspect, lighting].every((value) => value === undefined) && !Object.keys(prompt).length) {
+        throw new Error('Supply at least one shot setting to change.')
+      }
       s.mutate('agent: set shot', (doc) => {
-        const scene = doc.scenes.find((sc) => sc.id === useStore.getState().sceneId)
-        const shot = scene?.shots.find((sh) => sh.id === useStore.getState().shotId)
-        if (!shot) return
-        const name = str(params, 'name')
-        const duration = flt(params, 'duration')
-        const fps = flt(params, 'fps')
-        const aspect = str(params, 'aspect') as AspectId | undefined
-        if (name) shot.name = name
-        for (const key of ['references', 'sound', 'exclusions', 'scene'] as const) {
-          const value = str(params, key)
-          if (value !== undefined) shot.promptSettings = { ...shot.promptSettings, [key]: value }
-        }
-        // Never clamp marks on duration change — blocking is shared.
-        if (duration !== undefined) shot.duration = Math.min(600, Math.max(0.5, duration))
-        if (fps === 24 || fps === 25 || fps === 30) shot.fps = fps
-        if (aspect && ['16:9', '9:16', '2.39:1', '4:3', '1:1'].includes(aspect)) {
-          shot.aspect = aspect
-        }
+        const scene = doc.scenes.find((item) => item.id === s.sceneId)!
+        const target = shotOrDraft(scene, shot.id)!
+        if (name !== undefined) target.name = name
+        // Do not clamp marks on duration change: other shots can share blocking.
+        if (duration !== undefined) target.duration = duration
+        if (fps !== undefined) target.fps = fps
+        if (aspect !== undefined) target.aspect = aspect
+        if (lighting !== undefined) target.environment = { ...(target.environment ?? scene.environment), lighting }
+        if (Object.keys(prompt).length) target.promptSettings = { ...target.promptSettings, ...prompt }
       })
-      return { ok: true }
+      return { shotId: shot.id }
     }
 
     case 'new_shot': {
       requireDoc()
-      const sceneId = useStore.getState().sceneId
-      if (!sceneId) throw new Error('No scene selected.')
-      s.addShotToScene(sceneId)
-      const st = useStore.getState()
-      const name = str(params, 'name')
-      if (name) {
-        st.mutate('agent: name shot', (doc) => {
-          const scene = doc.scenes.find((sc) => sc.id === sceneId)
-          const shot = scene?.shots.find((sh) => sh.id === st.shotId)
-          if (shot) shot.name = name
-        })
-      }
-      return { shotId: useStore.getState().shotId }
+      const scene = s.scene()
+      if (!scene) throw new Error('No active scene.')
+      const mode = textParam(params, 'mode') ?? 'shared'
+      if (mode !== 'shared' && mode !== 'continuation') throw new Error('mode must be shared or continuation.')
+      if (mode === 'continuation') requireShot()
+      const name = textParam(params, 'name')?.trim()
+      if (name === '') throw new Error('name must not be empty.')
+      const shotId = s.addShotToScene(scene.id, { name, mode })
+      if (!shotId) throw new Error('Could not create a shot in the active scene.')
+      return { shotId, mode }
     }
 
     case 'apply_framing': {
@@ -390,7 +532,7 @@ async function execute(action: string, params: Params): Promise<unknown> {
       }
       s.mutate('agent: track subject', (doc) => {
         const scene = doc.scenes.find((sc) => sc.id === useStore.getState().sceneId)
-        const shot = scene?.shots.find((sh) => sh.id === useStore.getState().shotId)
+        const shot = shotOrDraft(scene, useStore.getState().shotId)
         if (!shot) return
         if (entityId) shot.camera.trackEntityId = entityId
         else delete shot.camera.trackEntityId
@@ -435,7 +577,7 @@ async function execute(action: string, params: Params): Promise<unknown> {
       })
       s.mutate('agent: action preset', (doc) => {
         const sc = doc.scenes.find((x) => x.id === scene.id)
-        const sh = sc?.shots.find((x) => x.id === shot.id)
+        const sh = shotOrDraft(sc, shot.id)
         const take = sc?.blocking.find((b) => b.id === sh?.blockingTakeId)
         if (!take) return
         let track = take.tracks.find((t) => t.entityId === entityId)
@@ -650,7 +792,7 @@ async function execute(action: string, params: Params): Promise<unknown> {
       let attached = false
       s.mutate('agent: set reference', (doc) => {
         const scene = doc.scenes.find((sc) => sc.id === useStore.getState().sceneId)
-        const shot = scene?.shots.find((sh) => sh.id === useStore.getState().shotId)
+        const shot = shotOrDraft(scene, useStore.getState().shotId)
         if (!shot) return
         shot.referenceVideo = { path: imported.relativePath, opacity, mode, timeOffset: 0 }
         attached = true
@@ -683,13 +825,35 @@ async function execute(action: string, params: Params): Promise<unknown> {
   }
 }
 
+async function runAction(action: string, params: unknown): Promise<unknown> {
+  if (params !== undefined && (params === null || typeof params !== 'object' || Array.isArray(params))) {
+    throw new Error('Tool arguments must be an object.')
+  }
+  const args = (params ?? {}) as Params
+  const project = projectActions.has(action)
+  const edit = editActions.has(action)
+  if (project || edit) {
+    if (exportBusy()) throw new Error('Editing is locked while an export is running.')
+    if (projectOperation || (project && pendingEdits > 0)) throw new Error('Another project operation is in progress.')
+  }
+  if (shotActions.has(action)) requireShot()
+  if (project) projectOperation = true
+  if (edit) pendingEdits++
+  try {
+    return await execute(action, args)
+  } finally {
+    if (project) projectOperation = false
+    if (edit) pendingEdits--
+  }
+}
+
 /** Wire up control-invoke handling. Returns an unsubscribe for teardown. */
 export function registerControlHandler(): () => void {
   return window.blockout.onControlInvoke((id, action, params) => {
     void (async () => {
       let result: ControlResult
       try {
-        const data = await execute(action, (params ?? {}) as Params)
+        const data = await runAction(action, params)
         result = { ok: true, data }
       } catch (e) {
         result = { ok: false, error: (e as Error).message }

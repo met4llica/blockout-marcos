@@ -105,15 +105,20 @@ claude mcp add blockout -- node /ABSOLUTE/PATH/TO/blockout/mcp/blockout-mcp.mjs
 | Tool | Params | Does |
 |---|---|---|
 | `get_state` | — | Project/scene/shot summary incl. entity + mark listings (call first) |
+| `create_project` / `open_project` | `path, name?` / `path`, both `discardUnsaved?` | Create or open a project by absolute folder path, without dialogs |
+| `save_project` | — | Write the current project to `project.json` |
+| `list_shots` / `select_shot` / `reorder_shots` | — / `shotId` / `shotIds` | List, activate, or reorder scene shots by stable ID. Reorder takes the complete ordered set |
 | `list_assets` | `category?` | The placeable asset catalog |
 | `add_entity` | `assetId, x, z, label?, rotationDeg?` | Place something |
 | `move_entity` | `entityId, x, z, y?, rotationDeg?` | Reposition an entity |
 | `delete_entity` | `entityId` | Remove an entity |
-| `add_actor_mark` | `entityId, x, z, time, gait?` | Drop an actor timeline mark |
+| `add_actor_mark` | `entityId, x, z, time, y?, gait?, arriveHeadingDeg?, joints?, attachTo?` | Drop an actor timeline mark with optional pose and boarding |
 | `add_camera_mark` | `x, y, z, panDeg, tiltDeg, time, focalLength?` | Drop a camera mark |
 | `clear_camera_marks` | — | Clear the active shot's camera marks |
-| `set_shot` | `name?, duration?, aspect?, fps?` | Update shot settings |
-| `new_shot` | `name?` | New shot, same blocking |
+| `set_shot` | `name?, duration?, aspect?, fps?, lighting?, references?, sound?, exclusions?, scene?` | Update shot and prompt settings |
+| `new_shot` | `name?, mode?` | Create shared coverage or `continuation` from the last exported frame with independent blocking |
+| `export_shot` / `export_scene` | `jobId?, wait?, profileId?, resolution?, passes?` | Start a shot or ordered scene export and return its `jobId` |
+| `export_status` / `export_cancel` / `list_export_jobs` | `jobId` / `jobId` / — | Query progress or terminal result, cancel a running job, or recover job IDs in the current session |
 | `apply_framing` | `kind: 2S\|OTS\|REV\|TOP\|LOW\|DUTCH` | Auto-frame the camera |
 | `list_choreography_options` | — | Choreography vocabulary: kinds, styles, formations, endings |
 | `spawn_choreography` | `kind, performers, durationS?, style?, formation?, canon?, mirror?, formationChange?, ending?, bpm?, seed?, x?, z?, headingDeg?` | Stage a dance/fight/chase — fresh performers + their per-beat blocking |

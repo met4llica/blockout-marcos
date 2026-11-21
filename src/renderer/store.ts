@@ -7,6 +7,7 @@
 
 import { create } from 'zustand'
 import type { ProjectDoc, Scene, Shot, Entity, V3, GaitId, AspectId } from '@engine/types'
+import { createContinuationShot } from '@engine/shot-continuation'
 import {
   createProject,
   createScene,
@@ -141,7 +142,7 @@ interface BlockoutState {
   /* --- high-level operations --- */
   addEntity(assetId: string, position: V3): string
   addSceneAfter(): void
-  addShotToScene(sceneId: string): void
+  addShotToScene(sceneId: string, options?: { name?: string; mode?: 'shared' | 'continuation' }): string | null
   dropActorMark(entityId: string, position: V3): void
   dropCameraMark(position: V3, pan: number, tilt: number, focalLength: number): void
   /** Shift-click: add/remove an entity from a multi-selection. */
@@ -521,17 +522,25 @@ export const useStore = create<BlockoutState>((set, get) => ({
     get().selectScene(added.id)
   },
 
-  addShotToScene(sceneId) {
+  addShotToScene(sceneId, options) {
     let newShotId: string | null = null
+    const sourceId = get().shotId
     get().mutate('add shot', (doc) => {
       const scene = doc.scenes.find((s) => s.id === sceneId)
       if (!scene) return
       const letter = String.fromCharCode(65 + (scene.shots.length % 26))
-      const shot = createShot(scene, `${scene.number}${letter}`)
+      const name = options?.name ?? `${scene.number}${letter}`
+      const source = [...scene.shots, ...(scene.drafts ?? [])].find((shot) => shot.id === sourceId)
+      if (options?.mode === 'continuation' && !source) return
+      const shot = options?.mode === 'continuation' && source
+        ? createContinuationShot(scene, source, name)
+        : createShot(scene, name)
+      if (options?.mode === 'shared' && source) shot.blockingTakeId = source.blockingTakeId
       scene.shots.push(shot)
       newShotId = shot.id
     })
-    if (newShotId) set({ shotId: newShotId, time: 0 })
+    if (newShotId) set({ shotId: newShotId, time: 0, selection: null, playing: false })
+    return newShotId
   },
 
   dropActorMark(entityId, position) {

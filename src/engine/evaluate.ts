@@ -285,6 +285,7 @@ export class ShotEvaluator {
       // while holding, the gait of the mark we're at.
       const gait: GaitId = r.leg ? r.leg.to.gait : (r.atMark?.gait ?? 'stand')
       const spec = GAITS[gait]
+      const sample = r.atMark?.poseSample
       // Joints: hold the mark's pose at a mark; interpolate between the
       // departure and arrival marks' poses while travelling (eased with the
       // same curve as the travel itself so limbs land with the body).
@@ -302,8 +303,9 @@ export class ShotEvaluator {
         position: r.position,
         heading,
         gait: r.leg && spec.travels ? gait : r.leg ? 'walk' : gait,
-        distanceTravelled: r.distanceTravelled,
-        speed: r.speed,
+        distanceTravelled: sample?.distanceTravelled ?? r.distanceTravelled,
+        speed: sample?.speed ?? r.speed,
+        animationTime: sample?.time,
         joints
       })
     }

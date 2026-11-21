@@ -33,7 +33,7 @@ export function generatePrompt(scene: Scene, shot: Shot, profile: GeneratorProfi
 
   // One short look line.
   lines.push(
-    `Cinematic shot, ${lens}mm lens, ${shot.aspect}, ${LIGHTING_WORDS[scene.environment.lighting]}.`
+    `Cinematic shot, ${lens}mm lens, ${shot.aspect}, ${LIGHTING_WORDS[(shot.environment ?? scene.environment).lighting]}.`
   )
 
   // Subjects in one breath — names/labels only, no movement narration (the
