@@ -101,7 +101,15 @@ No `env`, no headers, no URL — the bridge discovers the running app on its own
 | `delete_entity` | `entityId` | Remove an entity. |
 | `add_actor_mark` | `entityId, x, z, time, gait?` | Drop a timeline mark: at `time` the actor is at `x,z`. Chain marks to choreograph a walk. `gait`: walk / jog / run / stand. |
 | `add_camera_mark` | `x, y, z, panDeg, tiltDeg, time, focalLength?` | Drop a camera mark: camera at `x,y,z` looking `panDeg`/`tiltDeg` at `time`. |
+| `update_actor_mark` / `delete_actor_mark` | `entityId, markId`; update also accepts `x?, y?, z?, time?, hold?, gait?, arriveHeadingDeg?, joints?, attachTo?` | Edit or delete an actor mark in the active blocking take. Joint offsets use radians. `null` clears arrival heading, joints or attachment. |
+| `update_camera_mark` / `delete_camera_mark` | `markId`; update also accepts `x?, y?, z?, time?, hold?, panDeg?, tiltDeg?, rollDeg?, focalLength?` | Edit or delete a mark on the active camera. Aim lock takes precedence over pan and tilt. |
 | `clear_camera_marks` | — | Clear the active shot's camera marks (keeps actor marks). |
+| `import_continuity_reference` | `sourcePath, cardId?, role?, entityId?, notes?, assign?` | Copy an image into an existing card or create one with `role`. Assigns the card to the active shot by default. |
+| `assign_continuity` | `cardId, assigned?` | Assign or unassign the scene card on the active shot. |
+| `set_reel` | `scope?, hook?, texts?, voice?, music?, ambience?` | Patch a scene or shot reel layer. Text and voice arrays contain `{start, end, text}` cues in seconds relative to the scope. |
+| `import_variant` / `select_variant` | `sourcePath, name?, select?` / `variantId` | Import a local clip and select it by default, or select an existing variant. Use `null` to clear selection. |
+| `set_splice_notes` | `notes` | Save notes for the cut entering the active shot. |
+| `undo` | — | Undo the most recent document edit. |
 | `set_shot` | `name?, duration?, aspect?, fps?` | Update active-shot settings; omitted fields unchanged. |
 | `new_shot` | `name?, mode?` | `shared` (default) uses the active blocking take and a fresh camera. `continuation` captures the active shot’s last exported frame in a new blocking take. |
 | `export_shot` / `export_scene` | `jobId?, wait?, profileId?, resolution?, passes?` | Start export and return a `jobId`. |
@@ -186,7 +194,25 @@ Use `list_export_jobs` after reconnecting to the running app to recover IDs. To 
 
 `export_scene` requires clean video and matching aspect/fps, exports every shot in order
 under a fresh package, writes `montaje.mp4`, `empalmes.jpg` (labelled last/first pairs),
-and `manifest.json`. Original selection and playhead are restored on success or failure.
+and `manifest.json`. It also writes the reel brief and SRT tracks and a variant review
+sheet with the preceding clip’s last decoded frame and the next clip’s first decoded
+frame alongside the sketch. `variant-review.json` records selected variants, missing
+or unavailable clips, and cut notes. Original selection and playhead are restored.
+
+Before rendering, package export checks each shot’s encoded duration and aspect
+against the installed profile, and checks whether assigned project references can
+be opened. Either failure blocks rendering for the whole package. Prompt
+`[EDIT]` placeholders are warnings so an editable draft can still be exported.
+The terminal job includes `result.preflight` with errors and warnings by shot.
+Successful packages also contain `preflight.json`. The reel brief includes the
+hook, timed on-screen text, voiceover, music, and ambience. Shot prompts and
+briefs use the scene cues clipped to the shot’s encoded frame boundaries.
+
+Use `get_state` for mark, continuity card, and variant IDs. Actor marks belong
+to blocking takes and their edits apply to shots sharing the take. MCP document
+edits participate in undo and are persisted by `save_project`. A copied file
+can remain in the project after undo, while undo restores its document linkage.
+
 New shots default to 9:16; `apply_framing` also accepts `kind: MS` and `kind: CU`.
 `new_shot({mode: "continuation"})` takes the frame at `(frameCount − 1) / fps` from the active shot and seeds the next shot at time zero. It copies the evaluated actor and prop transforms, poses, camera and lens, and lighting. The new blocking and lighting can be edited independently. Scene-level changes such as adding or deleting entities are shared across shots. The continuation is a snapshot taken at creation time.
 `set_shot` accepts `references`, `sound`, `exclusions`: editable text persisted in the shot

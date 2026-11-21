@@ -131,7 +131,7 @@ function cameraPatch(params: Params, shot: Shot, mark: CameraMark): CameraMark {
   }
 }
 
-function reelPatch(params: Params, duration: number): Partial<ReelLayer> {
+function reelPatch(params: Params): Partial<ReelLayer> {
   const patch: Partial<ReelLayer> = {}
   for (const key of ['hook', 'music', 'ambience'] as const) {
     const value = textParam(params, key)
@@ -145,8 +145,8 @@ function reelPatch(params: Params, duration: number): Partial<ReelLayer> {
       if (!value || typeof value !== 'object') throw new Error(`Invalid ${key} cue.`)
       const cue = value as Params
       const start = numberParam(cue, 'start'), end = numberParam(cue, 'end'), text = textParam(cue, 'text')
-      if (start === undefined || end === undefined || !text?.trim() || start < 0 || start >= end || end > duration) {
-        throw new Error(`Each ${key} cue needs text and 0 <= start < end <= ${duration} seconds.`)
+      if (start === undefined || end === undefined || !text?.trim() || start < 0 || start >= end) {
+        throw new Error(`Each ${key} cue needs text and 0 <= start < end.`)
       }
       return { start, end, text }
     })
@@ -594,8 +594,7 @@ async function execute(action: string, params: Params): Promise<unknown> {
       const shot = requireShot(), scene = s.scene()!
       const scope = textParam(params, 'scope') ?? 'shot'
       if (scope !== 'shot' && scope !== 'scene') throw new Error('scope must be shot or scene.')
-      const duration = scope === 'shot' ? shot.duration : scene.shots.reduce((sum, item) => sum + item.duration, 0)
-      const patch = reelPatch(params, duration)
+      const patch = reelPatch(params)
       s.mutate('agent: set reel', (doc) => {
         const active = doc.scenes.find(item => item.id === scene.id)!
         const target = scope === 'scene' ? active : shotOrDraft(active, shot.id)!

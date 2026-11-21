@@ -83,7 +83,7 @@ const TOOLS = [
   editTool('assign_continuity', 'Assign or unassign an existing scene continuity card on the active shot.', {
     cardId: string, assigned: boolean
   }, ['cardId']),
-  editTool('set_reel', 'Patch the scene or shot reel layer. Cue times are seconds relative to the chosen scope. A supplied list replaces that list.', {
+  editTool('set_reel', 'Patch the scene or shot reel layer. Cue times are seconds relative to the scope and are clipped to the output at export. A supplied list replaces that list.', {
     scope: { enum: ['scene', 'shot'] }, hook: string, texts: timedCues, voice: timedCues, music: string, ambience: string
   }),
   editTool('import_variant', 'Copy a local generated clip into the project for the active shot and select it by default.', {
@@ -100,7 +100,9 @@ const TOOLS = [
   } },
   ...['export_shot', 'export_scene'].map((name) => ({
     name,
-    description: name === 'export_scene' ? 'Start an export job for the ordered scene and montage. Requires clean pass and matching aspect/fps.' : 'Start an export job for the active shot.',
+    description: name === 'export_scene'
+      ? 'Validate every shot before exporting the ordered scene, montage, reel brief and variant review. Requires clean pass and matching aspect/fps. Check result.preflight for diagnostics.'
+      : 'Validate the profile, project references and prompt before exporting the active shot. Check result.preflight for diagnostics.',
     inputSchema: { type: 'object', properties: {
       jobId: { type: 'string', description: 'Optional caller-supplied ID for idempotent retries. Omit to generate an ID.' },
       wait: { type: 'boolean', default: false, description: 'Wait for the terminal result instead of returning the job immediately.' },
@@ -118,7 +120,7 @@ const TOOLS = [
   {
     name: 'get_state',
     description:
-      'Call FIRST. Returns a summary of the current project, scene, and active shot: the placed entities (id, asset, label, position) and the choreography marks on the timeline (actor + camera). Coordinates are in meters, +X is right, -Z is forward/away from the default camera; heading 0 faces -Z; rotationDeg is clockwise seen from above.',
+      'Call FIRST. Returns project, scene, and shot state including entity and mark IDs, continuity cards, reel layers and variants. Coordinates are in meters, +X is right, -Z is forward; heading 0 faces -Z; rotationDeg is clockwise seen from above.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false }
   },
   {
