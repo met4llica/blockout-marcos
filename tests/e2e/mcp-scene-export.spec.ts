@@ -143,6 +143,7 @@ test('three vertical continuation shots through the MCP stdio bridge', async () 
     }
 
     await call('set_shot', { duration: 1.17 })
+    await call('set_splice_notes', { notes: 'Review the eyeline at the cut.' })
     await call('add_actor_mark', { entityId: actor, time: 1.17, x: -0.2, z: -2.4, gait: 'crouch', joints: { headY: -0.6 } })
     const { shotId: t3 } = await call<{ shotId: string }>('new_shot', { name: 'Exit', mode: 'continuation' })
     await call('set_shot', { duration: 0.74, fps: 25 })
@@ -164,11 +165,24 @@ test('three vertical continuation shots through the MCP stdio bridge', async () 
     await call('set_time', { t: lastTime })
     expect((await shot()).evaluated).toEqual(last1.evaluated)
     await call('set_shot', { sound: 'Soft footsteps on concrete.' })
+    const clip = join(root, 'selected.mp4')
+    execFileSync(process.env.BLOCKOUT_FFMPEG || 'ffmpeg', [
+      '-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=64x96:r=4:d=0.5',
+      '-f', 'lavfi', '-i', 'color=blue:s=64x96:r=4:d=0.5',
+      '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0', '-c:v', 'libx264', '-threads', '1', clip
+    ])
+    const { variant: first } = await call<{ variant: { id: string } }>('import_variant', { sourcePath: clip, name: 'Initial' })
+    const { variant: chosen } = await call<{ variant: { id: string } }>('import_variant', { sourcePath: clip, name: 'Chosen', select: false })
+    await call('select_variant', { variantId: chosen.id })
+    expect(await call('undo')).toEqual({ undone: true })
+    expect(await shot()).toMatchObject({ activeVariantId: first.id })
+    await call('select_variant', { variantId: chosen.id })
     await expect(call('open_project', { path })).rejects.toThrow('unsaved edits')
     await call('save_project')
     await call('open_project', { path })
     expect(await ordered()).toEqual([t1, t2, t3])
     expect((await shot()).id).toBe(t1)
+    expect(await shot()).toMatchObject({ activeVariantId: chosen.id, variants: [{ id: first.id }, { id: chosen.id }] })
 
     const clientThatTimesOut = connect(config)
     const cancelledId = 'cancel-interrupted-scene'
@@ -216,6 +230,18 @@ test('three vertical continuation shots through the MCP stdio bridge', async () 
     expect(Number(montage.duration)).toBeCloseTo(156 / 24, 3)
     expect(read(packagePath, 'README.txt')).toContain('empalmes.jpg')
     expect(existsSync(join(packagePath, 'empalmes.jpg'))).toBe(true)
+    const variantReview = JSON.parse(read(packagePath, 'variant-review.json'))
+    expect(variantReview.cuts[0]).toMatchObject({
+      notes: 'Review the eyeline at the cut.',
+      edges: [{ shotId: t1, edge: 'last', status: 'decoded', variant: { id: chosen.id, name: 'Chosen' } },
+        { shotId: t2, edge: 'first', status: 'no-selection' }]
+    })
+    const pixel = execFileSync(process.env.BLOCKOUT_FFMPEG || 'ffmpeg', [
+      '-v', 'error', '-i', join(packagePath, 'variant-review.jpg'), '-vf', 'format=rgb24,crop=1:1:270:1480',
+      '-frames:v', '1', '-threads', '1', '-f', 'rawvideo', '-'
+    ])
+    expect(pixel[2]).toBeGreaterThan(200)
+    expect(pixel[0]).toBeLessThan(50)
     const dirs = manifest.shots.map((entry: { folder: string }) => join(packagePath, entry.folder)) as string[]
     for (const [index, dir] of dirs.entries()) {
       const entry = manifest.shots[index]

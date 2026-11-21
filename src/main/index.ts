@@ -13,6 +13,7 @@ import { randomUUID } from 'crypto'
 import { registerPresetsIpc } from './presets'
 import { startControlServer } from './control'
 import { friendlyFfmpegError, resolveFfmpeg, terminateProcessTree } from './ffmpeg'
+import { readVideoEdge } from './video-edge'
 import { sanitizeName } from '../engine/strings'
 import { ffmpegConcatEntry, normalizeProjectRelativePath } from '../shared/portable-paths'
 import { DISTRIBUTION } from '../shared/distribution'
@@ -217,7 +218,7 @@ ipcMain.handle('project:importReference', async (_e, folder: string, sourcePath:
   return { relativePath: `refs/${name}`, name: sanitizeName(basename(sourcePath, extname(sourcePath))) }
 })
 
-ipcMain.handle('file:readAbsolute', async (_e, folder: string, relativePath: string) => {
+function projectFilePath(folder: string, relativePath: string): string {
   // Only serve files inside the project folder (resolve + separator check
   // so "/a/b" can't leak "/a/bad" and "../" can't escape).
   const portablePath = normalizeProjectRelativePath(relativePath)
@@ -225,8 +226,20 @@ ipcMain.handle('file:readAbsolute', async (_e, folder: string, relativePath: str
   const base = resolve(folder)
   const full = resolve(base, ...portablePath.split('/'))
   if (full !== base && !full.startsWith(base + sep)) throw new Error('path escapes project folder')
-  const data = await readFile(full)
+  return full
+}
+
+ipcMain.handle('file:readAbsolute', async (_e, folder: string, relativePath: string) => {
+  const data = await readFile(projectFilePath(folder, relativePath))
   return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
+})
+
+ipcMain.handle('export:videoEdge', (_e, folder: string, path: string, edge: 'first' | 'last', width: number, height: number) => {
+  if (!/\.(mp4|webm|mov)$/i.test(path) || (edge !== 'first' && edge !== 'last') ||
+      ![width, height].every(size => Number.isInteger(size) && size > 0 && size <= 2048)) {
+    throw new Error('Invalid clip edge request.')
+  }
+  return readVideoEdge(projectFilePath(folder, path), edge, width, height)
 })
 
 ipcMain.handle('shell:showFolder', async (_e, path: string) => {

@@ -19,6 +19,7 @@ import type { ProjectDoc, Scene, Shot } from '@engine/types'
 import { useStore } from '../store'
 import { getSceneManager, type SceneManager } from './scene-access'
 import { buildComfyWorkflow } from './comfy'
+import { VARIANT_REVIEW_NOTES, VARIANT_REVIEW_SHEET, writeVariantReview } from './variant-review'
 
 /** 'auto' = the profile's native size; 720p/1080p pin the SHORT edge. */
 export type ExportResolution = 'auto' | '720p' | '1080p'
@@ -565,6 +566,8 @@ export async function exportScene(opts: ExportOptions): Promise<ExportResult> {
     const blob = await new Promise<Blob | null>((r) => sheet.toBlob(r, 'image/jpeg', 0.93))
     if (!blob) throw new Error('Cut sheet encoding failed.')
     await window.blockout.exportWriteFile(`${root}/empalmes.jpg`, await blob.arrayBuffer())
+    s.setExportProgress({ label: 'Reviewing selected variants…' })
+    await writeVariantReview(root, s.projectFolder, scene.shots, sheet, cellW, cellH, captionH, checkCancelled)
     const { duration } = timeline
     const texts = sceneCues(scene, 'texts'), voice = sceneCues(scene, 'voice')
     const reel = { ...(scene.reel ?? emptyReel()), texts, voice }
@@ -575,10 +578,16 @@ export async function exportScene(opts: ExportOptions): Promise<ExportResult> {
     await window.blockout.exportWriteFile(`${root}/textos.srt`, toSrt(texts, duration))
     await window.blockout.exportWriteFile(`${root}/locucion.srt`, toSrt(voice, duration))
     await window.blockout.exportWriteFile(`${root}/reel-brief.json`, JSON.stringify(brief, null, 2))
-    await window.blockout.exportWriteFile(`${root}/manifest.json`, JSON.stringify({ scene: scene.name, duration, fps: scene.shots[0]!.fps, shots: entries, reel: { hook: reel.hook, brief: 'reel-brief.json' } }, null, 2))
+    await window.blockout.exportWriteFile(`${root}/manifest.json`, JSON.stringify({
+      scene: scene.name, duration, fps: scene.shots[0]!.fps, shots: entries,
+      reel: { hook: reel.hook, brief: 'reel-brief.json' },
+      variantReview: { sheet: VARIANT_REVIEW_SHEET, notes: VARIANT_REVIEW_NOTES }
+    }, null, 2))
     await window.blockout.exportWriteFile(`${root}/README.txt`, packageReadme(`Blockout scene export — ${scene.name}`, [
       { path: 'montaje.mp4', purpose: 'Ordered montage of exported shot references.' },
       { path: 'empalmes.jpg', purpose: 'Adjacent last and first frames at each cut.' },
+      { path: VARIANT_REVIEW_SHEET, purpose: 'Sketch and selected generated clip frames at each cut.' },
+      { path: VARIANT_REVIEW_NOTES, purpose: 'Selected variants, unavailable edges and notes for each cut.' },
       { path: 'textos.srt', purpose: 'Timed on-screen text for the montage.' },
       { path: 'locucion.srt', purpose: 'Timed voiceover text for the montage.' },
       { path: 'reel-brief.json', purpose: 'Reel hook, on-screen text and audio direction for the scene and each shot.' },
