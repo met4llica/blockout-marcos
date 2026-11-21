@@ -31,6 +31,16 @@ export function shotCues(scene: Scene, shot: Shot, kind: 'texts' | 'voice'): Tim
     .map(c => ({ ...c, start: Math.max(0, c.start), end: Math.min(duration, c.end) }))
 }
 
+export function shotReelBrief(scene: Scene, shot: Shot): ReelLayer {
+  return {
+    hook: shot.reel?.hook?.trim() || scene.reel?.hook?.trim() || '',
+    texts: shotCues(scene, shot, 'texts').filter(cue => cue.text.trim() && cue.end > cue.start).sort((a, b) => a.start - b.start),
+    voice: shotCues(scene, shot, 'voice').filter(cue => cue.text.trim() && cue.end > cue.start).sort((a, b) => a.start - b.start),
+    music: shot.reel?.music?.trim() || scene.reel?.music?.trim() || '',
+    ambience: shot.promptSettings?.sound?.trim() || shot.reel?.ambience?.trim() || scene.reel?.ambience?.trim() || ''
+  }
+}
+
 function selectedCards(scene: Scene, shot: Shot): ContinuityCard[] {
   return (scene.continuity ?? []).filter(c => shot.continuityIds?.includes(c.id))
 }

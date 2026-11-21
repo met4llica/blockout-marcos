@@ -12,7 +12,7 @@ import { generatePrompt } from '@engine/prompt'
 import { MARCOS_REFERENCE, MARCOS_REFERENCE_PURPOSE } from '@engine/prompt-marcos'
 import { sceneFrameTiming, shotFrameTiming } from '@engine/frame-timing'
 import { packageReadme, type PackageFile } from '@engine/package-readme'
-import { toSrt, sceneCues, shotCues, continuityAssignments, continuityReferencePurpose, imageGuidePrompt, MARCOS_GUIDES } from '@engine/reel'
+import { toSrt, sceneCues, emptyReel, shotReelBrief, continuityAssignments, continuityReferencePurpose, imageGuidePrompt, MARCOS_GUIDES } from '@engine/reel'
 import { getProfile, BUILTIN_PROFILES, type GeneratorProfile } from '@engine/profiles'
 import { ShotEvaluator } from '@engine/evaluate'
 import type { ProjectDoc, Scene, Shot } from '@engine/types'
@@ -366,8 +366,10 @@ async function exportShotPackage(opts: ExportOptions, sceneJob?: SceneShotExport
     await write(`stills/${sanitize(shot.name)}_topdown.png`, await canvasPng(canvas), 'Top-down blocking diagram.')
 
     if (marcos) {
-      await write('textos.srt', toSrt(shotCues(scene, shot, 'texts'), timing.duration), 'Timed on-screen text.')
-      await write('locucion.srt', toSrt(shotCues(scene, shot, 'voice'), timing.duration), 'Timed voiceover text.')
+      const reel = shotReelBrief(scene, shot)
+      await write('textos.srt', toSrt(reel.texts, timing.duration), 'Timed on-screen text.')
+      await write('locucion.srt', toSrt(reel.voice, timing.duration), 'Timed voiceover text.')
+      await write('reel-brief.json', JSON.stringify({ shot: shot.name, duration: timing.duration, ...reel }, null, 2), 'Reel hook, text and audio with shot-relative timing.')
       const copied = new Map<string, PackageFile>()
       for (const ref of continuityAssignments(scene, shot)) {
         const purpose = `Attach as ${ref.tag} for ${continuityReferencePurpose(ref)}.`
@@ -564,14 +566,22 @@ export async function exportScene(opts: ExportOptions): Promise<ExportResult> {
     if (!blob) throw new Error('Cut sheet encoding failed.')
     await window.blockout.exportWriteFile(`${root}/empalmes.jpg`, await blob.arrayBuffer())
     const { duration } = timeline
-    await window.blockout.exportWriteFile(`${root}/textos.srt`,toSrt(sceneCues(scene,'texts'),duration))
-    await window.blockout.exportWriteFile(`${root}/locucion.srt`,toSrt(sceneCues(scene,'voice'),duration))
-    await window.blockout.exportWriteFile(`${root}/manifest.json`, JSON.stringify({ scene: scene.name, duration, fps: scene.shots[0]!.fps, shots: entries }, null, 2))
+    const texts = sceneCues(scene, 'texts'), voice = sceneCues(scene, 'voice')
+    const reel = { ...(scene.reel ?? emptyReel()), texts, voice }
+    const brief = {
+      scene: scene.name, duration, ...reel,
+      shots: timeline.shots.map(({ shot, offset, duration }) => ({ id: shot.id, name: shot.name, offset, duration, ...shotReelBrief(scene, shot) }))
+    }
+    await window.blockout.exportWriteFile(`${root}/textos.srt`, toSrt(texts, duration))
+    await window.blockout.exportWriteFile(`${root}/locucion.srt`, toSrt(voice, duration))
+    await window.blockout.exportWriteFile(`${root}/reel-brief.json`, JSON.stringify(brief, null, 2))
+    await window.blockout.exportWriteFile(`${root}/manifest.json`, JSON.stringify({ scene: scene.name, duration, fps: scene.shots[0]!.fps, shots: entries, reel: { hook: reel.hook, brief: 'reel-brief.json' } }, null, 2))
     await window.blockout.exportWriteFile(`${root}/README.txt`, packageReadme(`Blockout scene export — ${scene.name}`, [
       { path: 'montaje.mp4', purpose: 'Ordered montage of exported shot references.' },
       { path: 'empalmes.jpg', purpose: 'Adjacent last and first frames at each cut.' },
       { path: 'textos.srt', purpose: 'Timed on-screen text for the montage.' },
       { path: 'locucion.srt', purpose: 'Timed voiceover text for the montage.' },
+      { path: 'reel-brief.json', purpose: 'Reel hook, on-screen text and audio direction for the scene and each shot.' },
       { path: 'manifest.json', purpose: 'Shot order, frame timing and offsets in the montage.' },
       ...entries.map(entry => ({ path: `${entry.folder}/README.txt`, purpose: `Package contents and attachment roles for ${entry.name}.` }))
     ]))

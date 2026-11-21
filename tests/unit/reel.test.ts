@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { createEntity, createProject, parseProject, serializeProject } from '@engine/schema'
-import { emptyReel, sceneCues, shotCues, toSrt, wordsPerSecond } from '@engine/reel'
+import { emptyReel, sceneCues, shotCues, shotReelBrief, toSrt, wordsPerSecond } from '@engine/reel'
 import { sceneFrameTiming, shotFrameTiming } from '@engine/frame-timing'
 import { packageReadme } from '@engine/package-readme'
 it('exports timed captions, offsets shot cues and clips scene cues',()=>{
@@ -83,6 +83,21 @@ it('lists the actual filenames and attachment roles in the package README', () =
   expect(readme).toContain('textos.srt — Timed on-screen text.')
   expect(readme).toContain('assets/alex.png — Attach as @Image1')
   expect(readme).not.toContain('*_reference.mp4')
+})
+
+it('clips a scene voiceover across the cut in the brief and both prompts', async () => {
+  const { generateMarcosPrompt } = await import('@engine/prompt-marcos')
+  const scene = createProject('reel').scenes[0]!, first = scene.shots[0]!
+  const second = { ...first, id: 'second', name: 'Second' }
+  scene.shots.push(second)
+  scene.reel = { ...emptyReel(), hook: 'Watch the cut', music: 'Low drums', ambience: 'Rain',
+    voice: [{ start: 4, end: 6, text: 'Keep moving.' }] }
+  expect(shotReelBrief(scene, second)).toMatchObject({
+    hook: 'Watch the cut', music: 'Low drums', ambience: 'Rain', voice: [{ start: 0, end: 1, text: 'Keep moving.' }]
+  })
+  expect(generateMarcosPrompt(scene, first)).toContain('Voiceover 4.0-5.0 s: Keep moving.')
+  expect(generateMarcosPrompt(scene, second)).toContain('Voiceover 0.0-1.0 s: Keep moving.')
+  expect(generateMarcosPrompt(scene, second)).toContain('Opening hook (creative direction): Watch the cut')
 })
 
 it('roundtrips active variants and pairs only adjacent shots',async()=>{

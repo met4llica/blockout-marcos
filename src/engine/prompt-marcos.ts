@@ -3,7 +3,7 @@ import { promptSubjects, screenDescription, shotLocationLight, subjectLabel } fr
 import { ShotEvaluator } from './evaluate'
 import { shotFrameTiming } from './frame-timing'
 import { actorActions, promptBeats } from './prompt-beats'
-import { continuityAssignments, continuityPromptLines, shotCues } from './reel'
+import { continuityAssignments, continuityPromptLines, shotReelBrief } from './reel'
 import type { Scene, Shot } from './types'
 
 export const MARCOS_REFERENCE = 'reference.mp4'
@@ -29,12 +29,14 @@ export function generateMarcosPrompt(scene: Scene, shot: Shot, reference: string
   const actions = actorActions(beats, names)
   const title = shot.notes?.trim().split('\n')[0] || `${names[0] || 'Scene'} - ${preset?.name || 'Camera study'}`
   const continuity = continuityPromptLines(scene, shot)
+  const reel = shotReelBrief(scene, shot)
   const references = continuityAssignments(scene, shot).length ? [] : [shot.promptSettings?.references?.trim() ||
     (names.length ? names.map((name, i) => `@Image${i + 1} = [EDIT: reference file for ${name}]; defines identity, wardrobe and appearance only.`).join('\n') : '@Image1 = [EDIT: scene appearance reference].')]
   const lines = [title, `Target output: one ${seconds(timing.duration)}-second live-action reel, ${shot.aspect}, one continuous shot.`,
     'Reference assignments',
     reference ? `@Video1 = ${reference}: ${MARCOS_REFERENCE_PURPOSE}. Do not copy placeholder appearance.` : '[EDIT: attach a motion reference as @Video1.]',
     ...continuity, ...references, 'Scene', shotLocationLight(scene, shot)]
+  if (reel.hook) lines.push(`Opening hook (creative direction): ${reel.hook}`)
 
   for (const [index, { start, end, camera }] of beats.entries()) {
     const a = evaluator.evaluate(start), b = evaluator.evaluate(Math.min(end, timing.lastFrameTime))
@@ -61,9 +63,9 @@ export function generateMarcosPrompt(scene: Scene, shot: Shot, reference: string
   }
 
   const exclusions = shot.promptSettings?.exclusions || '[EDIT: unwanted people, objects, text and effects].'
-  const sound = shot.promptSettings?.sound?.trim() || shot.reel?.ambience || scene.reel?.ambience || '[EDIT: ambient sound.]'
-  const music = /\bmusic\b/i.test(exclusions) ? '' : shot.reel?.music || scene.reel?.music
-  const voice = /\b(dialogue|voice|speech)\b/i.test(exclusions) ? '' : shotCues(scene, shot, 'voice').map(c => `${seconds(c.start)}-${seconds(c.end)} s: ${c.text}`).join(' ')
+  const sound = reel.ambience || '[EDIT: ambient sound.]'
+  const music = /\bmusic\b/i.test(exclusions) ? '' : reel.music
+  const voice = /\b(dialogue|voice|speech)\b/i.test(exclusions) ? '' : reel.voice.map(c => `Voiceover ${seconds(c.start)}-${seconds(c.end)} s: ${c.text.trim()}`).join('\n')
   lines.push('Sound', [sound, music, voice].filter(Boolean).join('\n'), `No ${exclusions}`)
   return lines.join('\n\n')
 }
