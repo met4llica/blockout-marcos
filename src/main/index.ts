@@ -7,7 +7,7 @@
 
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron'
 import { spawn, type ChildProcess } from 'child_process'
-import { mkdir, readFile, writeFile, copyFile, stat, rm, rename, rmdir } from 'fs/promises'
+import { mkdir, open, readFile, writeFile, copyFile, stat, rm, rename, rmdir } from 'fs/promises'
 import { join, dirname, basename, extname, isAbsolute, resolve, sep } from 'path'
 import { randomUUID } from 'crypto'
 import { registerPresetsIpc } from './presets'
@@ -232,6 +232,18 @@ function projectFilePath(folder: string, relativePath: string): string {
 ipcMain.handle('file:readAbsolute', async (_e, folder: string, relativePath: string) => {
   const data = await readFile(projectFilePath(folder, relativePath))
   return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
+})
+
+ipcMain.handle('file:checkReadable', async (_e, folder: string, relativePath: string): Promise<boolean> => {
+  try {
+    const path = projectFilePath(folder, relativePath)
+    if (!(await stat(path)).isFile()) return false
+    const file = await open(path, 'r')
+    await file.close()
+    return true
+  } catch {
+    return false
+  }
 })
 
 ipcMain.handle('export:videoEdge', (_e, folder: string, path: string, edge: 'first' | 'last', width: number, height: number) => {

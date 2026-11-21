@@ -8,11 +8,10 @@
 
 import * as THREE from 'three'
 import { ASPECT_RATIOS } from '@engine/camera'
-import { generatePrompt } from '@engine/prompt'
-import { MARCOS_REFERENCE, MARCOS_REFERENCE_PURPOSE } from '@engine/prompt-marcos'
+import { MARCOS_REFERENCE_PURPOSE } from '@engine/prompt-marcos'
 import { sceneFrameTiming, shotFrameTiming } from '@engine/frame-timing'
 import { packageReadme, type PackageFile } from '@engine/package-readme'
-import { toSrt, sceneCues, emptyReel, shotReelBrief, continuityAssignments, continuityReferencePurpose, imageGuidePrompt, MARCOS_GUIDES } from '@engine/reel'
+import { toSrt, sceneCues, emptyReel, shotReelBrief, continuityAssignments, continuityReferencePurpose, MARCOS_GUIDES } from '@engine/reel'
 import { getProfile, BUILTIN_PROFILES, type GeneratorProfile } from '@engine/profiles'
 import { ShotEvaluator } from '@engine/evaluate'
 import type { ProjectDoc, Scene, Shot } from '@engine/types'
@@ -20,6 +19,7 @@ import { useStore } from '../store'
 import { getSceneManager, type SceneManager } from './scene-access'
 import { buildComfyWorkflow } from './comfy'
 import { VARIANT_REVIEW_NOTES, VARIANT_REVIEW_SHEET, writeVariantReview } from './variant-review'
+import { prepareShotExports, preflightError, type PreparedShot, type ShotPreflight } from './preflight'
 
 /** 'auto' = the profile's native size; 720p/1080p pin the SHORT edge. */
 export type ExportResolution = 'auto' | '720p' | '1080p'
@@ -35,12 +35,14 @@ interface SceneShotExport {
   packagePath: string
   frameOffset: number
   totalFrames: number
+  prepared: PreparedShot
 }
 
 export interface ExportResult {
   ok: boolean
   packagePath?: string
   error?: string
+  preflight?: ShotPreflight[]
 }
 
 import { sanitizeName as sanitize } from '@engine/strings'
@@ -297,7 +299,7 @@ async function exportShotPackage(opts: ExportOptions, sceneJob?: SceneShotExport
 
   s.setExportProgress({
     running: true,
-    label: `Exporting ${shot.name}…`,
+    label: `Checking ${shot.name}…`,
     frame: sceneJob?.frameOffset ?? 0,
     totalFrames: sceneJob?.totalFrames ?? totalFrames,
     ...(sceneJob ? {} : { cancelRequested: false }),
@@ -310,12 +312,20 @@ async function exportShotPackage(opts: ExportOptions, sceneJob?: SceneShotExport
 
   manager.suspendLive = true
   try {
+    const prepared = sceneJob?.prepared ?? (await prepareShotExports(scene, [shot], profile, opts.passes.clean, folder))[0]!
+    const preflight = [prepared.report]
+    if (isCancelled()) return { ok: false, error: 'cancelled', preflight }
+    const invalid = preflightError(preflight)
+    if (invalid) {
+      setProgress(invalid)
+      return { ok: false, error: invalid, preflight }
+    }
+    await write('preflight.json', JSON.stringify(prepared.report, null, 2), 'Profile and reference checks, including editable placeholders.')
     let done = 0
-    let cleanVideo: string | null = null
     let depthVideo: string | undefined
     for (const pass of passes) {
       const suffix = pass === 'clean' ? 'reference' : pass
-      const path = marcos && pass === 'clean' ? MARCOS_REFERENCE : `${sanitize(shot.name)}_${suffix}.mp4`
+      const path = pass === 'clean' ? prepared.cleanVideo! : `${sanitize(shot.name)}_${suffix}.mp4`
       const result = await renderPassToMp4(
         manager,
         `${pkg}/${path}`,
@@ -333,7 +343,6 @@ async function exportShotPackage(opts: ExportOptions, sceneJob?: SceneShotExport
         setProgress(result.error)
         return { ok: false, error: result.error }
       }
-      if (pass === 'clean') cleanVideo = path
       if (pass === 'depth') depthVideo = path
       const purpose = pass === 'clean' ? marcos ? `Attach as @Video1 for ${MARCOS_REFERENCE_PURPOSE}.` : 'Clean motion reference.' : `${pass === 'depth' ? 'Depth' : 'Surface normal'} pass for structural conditioning.`
       files.push({ path, purpose })
@@ -388,10 +397,10 @@ async function exportShotPackage(opts: ExportOptions, sceneJob?: SceneShotExport
         await write(ref.path, data, purpose)
         copied.set(ref.path, files.at(-1)!)
       }
-      await write('prompt_imagen.txt', imageGuidePrompt(scene, shot), 'Prompt for the first and last frame guides.')
+      await write('prompt_imagen.txt', prepared.imagePrompt!, 'Prompt for the first and last frame guides.')
     }
     // --- Prompt, metadata, ComfyUI workflow
-    const prompt = generatePrompt(scene, shot, profile, cleanVideo)
+    const { prompt } = prepared
     await write('prompt.txt', prompt + '\n', `Video prompt for ${profile.name}.`)
     await write('metadata.json', buildMetadata(scene, shot, profile), 'Machine-readable marks, lenses and exported frame timing.')
     if (depthVideo && (profile.refModes.includes('depthVideo') || profile.id.startsWith('wan') || profile.id.startsWith('ltx'))) {
@@ -405,7 +414,7 @@ async function exportShotPackage(opts: ExportOptions, sceneJob?: SceneShotExport
     const cancelled = isCancelled()
     setProgress(cancelled ? 'cancelled' : undefined)
     if (cancelled) return { ok: false, error: 'cancelled' }
-    return { ok: true, packagePath: pkg }
+    return { ok: true, packagePath: pkg, preflight }
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e)
     setProgress(error)
@@ -531,19 +540,29 @@ export async function exportScene(opts: ExportOptions): Promise<ExportResult> {
   const checkCancelled = (): void => {
     if (useStore.getState().exportProgress.cancelRequested) throw new Error('cancelled')
   }
-  s.setExportProgress({ running: true, cancelRequested: false, frame: 0, totalFrames, label: 'Preparing scene…', error: undefined })
+  s.setExportProgress({ running: true, cancelRequested: false, frame: 0, totalFrames, label: 'Checking scene…', error: undefined })
   try {
+    const profile = getProfile(opts.profileId)
+    const prepared = await prepareShotExports(scene, scene.shots, profile, opts.passes.clean, s.projectFolder)
+    const preflight = prepared.map(shot => shot.report)
+    checkCancelled()
+    const invalid = preflightError(preflight)
+    if (invalid) {
+      error = invalid
+      return { ok: false, error, preflight }
+    }
+    await window.blockout.exportWriteFile(`${root}/preflight.json`, JSON.stringify(preflight, null, 2))
     for (let i = 0; i < scene.shots.length; i++) {
       const shot = scene.shots[i]!, entry = entries[i]!
       const { folder, lastFrameTime } = entry
       useStore.setState({ shotId: shot.id, time: 0, playing: false })
       await new Promise((r) => setTimeout(r, 50))
       checkCancelled()
-      const res = await exportShotPackage(opts, { packagePath: `${root}/${folder}`, totalFrames, frameOffset })
+      const res = await exportShotPackage(opts, { packagePath: `${root}/${folder}`, totalFrames, frameOffset, prepared: prepared[i]! })
       if (!res.ok) throw new Error(res.error)
       frameOffset += entry.frameCount * passCount
       checkCancelled()
-      const video = getProfile(opts.profileId).id === 'seedance-2.5-marcos' ? MARCOS_REFERENCE : `${sanitize(shot.name)}_reference.mp4`
+      const video = prepared[i]!.cleanVideo!
       clips.push(`${root}/${folder}/${video}`)
       const { canvas, renderer } = getExportRenderer()
       for (const edge of ['first', 'last'] as const) {
@@ -581,7 +600,8 @@ export async function exportScene(opts: ExportOptions): Promise<ExportResult> {
     await window.blockout.exportWriteFile(`${root}/manifest.json`, JSON.stringify({
       scene: scene.name, duration, fps: scene.shots[0]!.fps, shots: entries,
       reel: { hook: reel.hook, brief: 'reel-brief.json' },
-      variantReview: { sheet: VARIANT_REVIEW_SHEET, notes: VARIANT_REVIEW_NOTES }
+      variantReview: { sheet: VARIANT_REVIEW_SHEET, notes: VARIANT_REVIEW_NOTES },
+      preflight: 'preflight.json'
     }, null, 2))
     await window.blockout.exportWriteFile(`${root}/README.txt`, packageReadme(`Blockout scene export — ${scene.name}`, [
       { path: 'montaje.mp4', purpose: 'Ordered montage of exported shot references.' },
@@ -591,12 +611,13 @@ export async function exportScene(opts: ExportOptions): Promise<ExportResult> {
       { path: 'textos.srt', purpose: 'Timed on-screen text for the montage.' },
       { path: 'locucion.srt', purpose: 'Timed voiceover text for the montage.' },
       { path: 'reel-brief.json', purpose: 'Reel hook, on-screen text and audio direction for the scene and each shot.' },
+      { path: 'preflight.json', purpose: 'Profile, project reference and prompt placeholder checks for every shot.' },
       { path: 'manifest.json', purpose: 'Shot order, frame timing and offsets in the montage.' },
       ...entries.map(entry => ({ path: `${entry.folder}/README.txt`, purpose: `Package contents and attachment roles for ${entry.name}.` }))
     ]))
     checkCancelled()
     s.setExportProgress({ lastPackagePath: root })
-    return { ok: true, packagePath: root }
+    return { ok: true, packagePath: root, preflight }
   } catch (e) {
     error = e instanceof Error ? e.message : String(e)
     return { ok: false, packagePath: root, error }

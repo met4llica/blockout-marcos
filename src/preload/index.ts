@@ -32,6 +32,7 @@ export interface BlockoutAPI {
   importScan(folder: string, sourcePath: string): Promise<{ relativePath: string; name: string }>
   importReference(folder: string, sourcePath: string): Promise<{ relativePath: string; name: string }>
   readProjectFile(folder: string, relativePath: string): Promise<ArrayBuffer>
+  checkProjectFile(folder: string, relativePath: string): Promise<boolean>
   showFolder(path: string): Promise<void>
   openExternal(url: string): Promise<boolean>
   exportBegin(
@@ -108,6 +109,7 @@ const api: BlockoutAPI = {
   importScan: (folder, sourcePath) => ipcRenderer.invoke('scan:import', folder, sourcePath),
   importReference: (folder, sourcePath) => ipcRenderer.invoke('project:importReference', folder, sourcePath),
   readProjectFile: (folder, rel) => ipcRenderer.invoke('file:readAbsolute', folder, rel),
+  checkProjectFile: (folder, rel) => ipcRenderer.invoke('file:checkReadable', folder, rel),
   showFolder: (path) => ipcRenderer.invoke('shell:showFolder', path),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
   exportBegin: (jobId, outPath, opts) => ipcRenderer.invoke('export:begin', jobId, outPath, opts),

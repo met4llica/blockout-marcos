@@ -5,13 +5,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { createProject, serializeProject } from '../../src/engine/schema'
+import { createProject, createShot, serializeProject } from '../../src/engine/schema'
 
 interface Job {
   jobId: string
   status: string
   packagePath?: string
-  result?: { ok: boolean; error?: string }
+  result?: { ok: boolean; error?: string; preflight?: { shot: string; errors: string[]; warnings: string[] }[] }
   progress?: { frame: number; totalFrames: number }
 }
 
@@ -94,6 +94,26 @@ test('three vertical continuation shots through the MCP stdio bridge', async () 
     await expect(call('add_camera_mark')).rejects.toThrow('No active shot')
     await expect(call('export_scene')).rejects.toThrow('no shots')
     await expect(call('create_project', { path: 'relative.blockout' })).rejects.toThrow('absolute .blockout')
+
+    const invalidPath = join(root, 'Invalid.blockout')
+    const invalidScene = createProject('Invalid')
+    const scene = invalidScene.scenes[0]!
+    Object.assign(scene.shots[0]!, { name: 'Too long', duration: 12, aspect: '1:1' })
+    const missing = createShot(scene, 'Missing image')
+    missing.aspect = '1:1'
+    missing.continuityIds = ['card']
+    scene.continuity = [{ id: 'card', role: 'location', notes: '', images: ['assets/missing.png'] }]
+    scene.shots.push(missing)
+    mkdirSync(invalidPath)
+    writeFileSync(join(invalidPath, 'project.json'), serializeProject(invalidScene))
+    await call('open_project', { path: invalidPath })
+    const rejected = await call<Job>('export_scene', { profileId: 'veo-3.1', wait: true })
+    expect(rejected.status).toBe('failed')
+    expect(rejected.result?.preflight).toMatchObject([
+      { shot: 'Too long', errors: expect.arrayContaining([expect.stringContaining('Aspect 1:1'), expect.stringContaining('8 s limit')]) },
+      { shot: 'Missing image', errors: expect.arrayContaining([expect.stringContaining('assets/missing.png')]) }
+    ])
+    expect(existsSync(join(invalidPath, 'exports'))).toBe(false)
 
     await call('create_project', { path, name: 'Vertical' })
     const t1 = (await shot()).id
@@ -211,10 +231,12 @@ test('three vertical continuation shots through the MCP stdio bridge', async () 
     expect(completed.result).toMatchObject({ ok: true })
     expect(await call<Job>('export_scene', { jobId: started.jobId, resolution: '720p' })).toEqual(completed)
     await expect(call('export_shot', { jobId: started.jobId })).rejects.toThrow('different export request')
-    expect((await call<Job[]>('list_export_jobs')).map((job) => job.jobId)).toEqual([started.jobId, cancelledId])
+    expect((await call<Job[]>('list_export_jobs')).map((job) => job.jobId)).toEqual([started.jobId, cancelledId, rejected.jobId])
 
     const packagePath = completed.packagePath!
     const manifest = JSON.parse(read(packagePath, 'manifest.json'))
+    const diagnostics = JSON.parse(read(packagePath, 'preflight.json'))
+    expect(diagnostics[0]).toMatchObject({ shot: 'Arrival', errors: [], warnings: expect.arrayContaining([expect.stringContaining('[EDIT:')]) })
     expect(manifest.shots.map((entry: { id: string }) => entry.id)).toEqual([t1, t2, t3])
     expect(manifest.shots.map((entry: { frameCount: number }) => entry.frameCount)).toEqual([110, 28, 18])
     expect(manifest.shots[0].lastFrameTime).toBe(lastTime)
