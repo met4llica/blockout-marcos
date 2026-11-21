@@ -207,6 +207,8 @@ export interface ReelLayer { hook: string; texts: TimedReelText[]; voice: TimedR
 export interface ShotVariant { id: string; name: string; path: string }
 
 export interface Shot {
+  /** Source of the starting pose when this shot was created as a continuation. */
+  continuationOf?: string
   variants?: ShotVariant[]
   activeVariantId?: string
   spliceNotes?: string

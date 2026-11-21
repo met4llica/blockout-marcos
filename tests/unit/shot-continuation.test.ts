@@ -4,6 +4,16 @@ import { createActorMark, createCameraMark, createEntity, createProject, parsePr
 import { createContinuationShot } from '../../src/engine/shot-continuation'
 
 describe('createContinuationShot', () => {
+  it('keeps residential streets on the stage without creating blocking tracks for them', () => {
+    const scene = createProject('Street').scenes[0]!
+    const street = createEntity('env.residentialStreet', 'Street', { x: 0, y: 0, z: 0 })
+    scene.entities.push(street)
+    const shot = createContinuationShot(scene, scene.shots[0]!, 'Next')
+    const take = scene.blocking.find(item => item.id === shot.blockingTakeId)!
+    expect(take.tracks).toEqual([])
+    expect(new ShotEvaluator(scene, shot).evaluate(0).entities[0]?.position).toEqual(street.transform.position)
+  })
+
   it('keeps the exact rendered end pose, lens and light in isolated, serializable blocking', () => {
     const project = createProject('Continuity')
     const scene = project.scenes[0]!

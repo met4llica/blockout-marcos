@@ -56,6 +56,15 @@ interface Leg<M extends MarkBase> {
   distanceBefore: number
 }
 
+function continuationPivot(leg: Leg<ActorMark>): number | undefined {
+  const { from, to, path } = leg
+  if (!from.poseSample || from.gait !== 'stand' || from.arriveHeading === undefined ||
+      !GAITS[to.gait].travels || to.motionPresetId || to.attachTo || path.length <= 0.001 || path.length > 0.2) return
+  const heading = to.arriveHeading ?? path.headingAt(path.length)
+  const delta = heading - from.arriveHeading
+  return Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))) >= Math.PI / 4 ? heading : undefined
+}
+
 export function markDepartureTime(from: MarkBase, to: MarkBase): number {
   // Leave a travel window even when the hold reaches the next mark's arrival.
   return Math.min(from.time + from.hold, Math.max(from.time, to.time - 0.1))
@@ -84,7 +93,8 @@ function buildLegs<M extends MarkBase>(marks: M[]): Leg<M>[] {
 function evaluateTrack<M extends MarkBase>(
   marks: M[],
   legs: Leg<M>[],
-  t: number
+  t: number,
+  turnTarget?: (leg: Leg<M>) => number | undefined
 ): {
   position: V3
   travelHeading: number | null
@@ -94,6 +104,7 @@ function evaluateTrack<M extends MarkBase>(
   /** Mark we are at / most recently arrived at (null while travelling). */
   atMark: M | null
   legProgress: number
+  pivotHeading?: number
 } {
   const sorted = [...marks].sort((a, b) => a.time - b.time)
   const first = sorted[0]!
@@ -126,11 +137,16 @@ function evaluateTrack<M extends MarkBase>(
     }
     if (t <= leg.arriveTime) {
       const u = (t - leg.departTime) / (leg.arriveTime - leg.departTime)
-      const progress = easedProgress(u, leg.from.easeOut, leg.to.easeIn)
+      const pivotHeading = turnTarget?.(leg)
+      const travelProgress = (value: number): number => pivotHeading === undefined
+        ? easedProgress(value, leg.from.easeOut, leg.to.easeIn)
+        // Establish the turn first, then finish the small repositioning step.
+        : smoothstep(Math.max(0, (value - 0.5) * 2))
+      const progress = travelProgress(u)
       const d = progress * leg.path.length
       // Finite-difference instantaneous speed (pure in t).
       const du = 0.001
-      const p2 = easedProgress(Math.min(1, u + du), leg.from.easeOut, leg.to.easeIn)
+      const p2 = travelProgress(Math.min(1, u + du))
       const speed =
         ((p2 - progress) * leg.path.length) / (du * (leg.arriveTime - leg.departTime))
       return {
@@ -140,7 +156,8 @@ function evaluateTrack<M extends MarkBase>(
         speed,
         leg,
         atMark: null,
-        legProgress: u
+        legProgress: u,
+        pivotHeading
       }
     }
   }
@@ -216,7 +233,7 @@ export class ShotEvaluator {
   private poseOf(entityId: string, t: number): { position: V3; heading: number } {
     const trackInfo = this.entityLegs.get(entityId)
     if (trackInfo) {
-      const r = evaluateTrack(trackInfo.marks, trackInfo.legs, t)
+      const r = evaluateTrack(trackInfo.marks, trackInfo.legs, t, continuationPivot)
       const heading = this.actorHeading(r, trackInfo.legs, t, trackInfo.entity.transform.rotationY)
       return { position: r.position, heading }
     }
@@ -279,7 +296,7 @@ export class ShotEvaluator {
     const entities: EntityState[] = []
 
     for (const { entity, marks, legs } of this.entityLegs.values()) {
-      const r = evaluateTrack(marks, legs, time)
+      const r = evaluateTrack(marks, legs, time, continuationPivot)
       const heading = this.actorHeading(r, legs, time, entity.transform.rotationY)
       // Gait: while travelling, the gait of the mark we travel toward;
       // while holding, the gait of the mark we're at.
@@ -302,7 +319,7 @@ export class ShotEvaluator {
         entityId: entity.id,
         position: r.position,
         heading,
-        gait: r.leg && spec.travels ? gait : r.leg ? 'walk' : gait,
+        gait: r.pivotHeading !== undefined ? 'stand' : r.leg && spec.travels ? gait : r.leg ? 'walk' : gait,
         distanceTravelled: sample?.distanceTravelled ?? r.distanceTravelled,
         speed: sample?.speed ?? r.speed,
         animationTime: sample?.time,
@@ -384,8 +401,12 @@ export class ShotEvaluator {
   }
 
   private actorHeading(r: ReturnType<typeof evaluateTrack<ActorMark>>, legs: Leg<ActorMark>[], time: number, fallback: number): number {
+    const { leg, pivotHeading } = r
+    if (leg && pivotHeading !== undefined) {
+      const progress = easedProgress(r.legProgress, leg.from.easeOut, leg.to.easeIn)
+      return lerpAngle(leg.from.arriveHeading!, pivotHeading, progress)
+    }
     if (r.travelHeading !== null) return r.travelHeading
-    const { leg } = r
     if (leg?.to.arriveHeading !== undefined && leg.path.length <= 0.001) {
       const from = leg.from.arriveHeading ?? this.lastTravelHeading(legs, leg.departTime) ?? fallback
       return lerpAngle(from, leg.to.arriveHeading, easedProgress(r.legProgress, leg.from.easeOut, leg.to.easeIn))

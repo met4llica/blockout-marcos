@@ -1,11 +1,14 @@
 import { assetSpec, entityHeight } from './assets'
-import { ASPECT_RATIOS } from './camera'
+import { ASPECT_RATIOS, PORTRAIT_FULL_HEIGHT } from './camera'
 import type { Entity, Scene, Shot, ShotState } from './types'
 
 export function promptSubjects(scene: Scene, shot: Shot): Entity[] {
   const tracks = scene.blocking.find(b => b.id === shot.blockingTakeId)?.tracks ?? []
   const assigned = new Set(scene.continuity?.filter(c => shot.continuityIds?.includes(c.id)).map(c => c.entityId))
-  return scene.entities.filter(e => assetSpec(e.assetId).category === 'people' || e.label || assigned.has(e.id) || tracks.some(t => t.entityId === e.id))
+  return scene.entities.filter(e => {
+    const category = assetSpec(e.assetId).category
+    return category !== 'environment' && (category === 'people' || e.label || assigned.has(e.id) || tracks.some(t => t.entityId === e.id))
+  })
 }
 
 export function subjectLabel(scene: Scene, entity: Entity): string {
@@ -30,16 +33,24 @@ export function screenDescription(scene: Scene, shot: Shot, state: ShotState): s
     const forward = -sp*dx-cp*dz, depth = forward*ct+dy*st
     const x = (cp*dx-sp*dz)/Math.max(0.01,depth)/Math.tan(cam.vfov/2)/ASPECT_RATIOS[shot.aspect]
     const y = (dy*ct-forward*st)/Math.max(0.01,depth)/Math.tan(cam.vfov/2)
-    const visible = 2*Math.max(0.01,depth)*Math.tan(cam.vfov/2)/h
-    const size = visible>1.5?'wide':visible>1.05?'full':visible>0.48?'medium':visible>0.32?'medium close-up':visible>0.17?'close-up':'extreme close-up'
+    const scale = Math.tan(cam.vfov / 2)
+    const visible = 2 * Math.max(0.01, depth) * scale / h
+    const inVerticalFrame = (height: number): boolean => {
+      const deltaY = e.position.y + height - cam.position.y
+      const z = forward * ct + deltaY * st
+      return z > 0 && Math.abs(deltaY * ct - forward * st) < z * scale * 0.98
+    }
+    const full = visible > 1.05 && inVerticalFrame(0) && inVerticalFrame(h * (shot.aspect === '9:16' ? PORTRAIT_FULL_HEIGHT : 1))
+    const size = visible>1.5?'wide':full?'full':visible>0.48?'medium':visible>0.32?'medium close-up':visible>0.17?'close-up':'extreme close-up'
     const angle = cam.position.y-e.position.y<0.3?'ground-level':cam.tilt>0.18?'low-angle':cam.tilt< -0.18?'high-angle':'eye-level'
     const facing = facingDescription(cam, e)
-    const position = depth<=0?'outside the frame behind the camera':Math.abs(x)>1||Math.abs(y)>1?'partially outside the frame':`${x< -0.33?'left third':x>0.33?'right third':'center'}${y< -0.33?', lower third':y>0.33?', upper third':''}`
+    const placement = depth <= 0 ? 'outside the frame behind the camera'
+      : Math.abs(x) > 1 || Math.abs(y) > 1 ? 'partially outside the frame'
+        : `at the ${x < -0.33 ? 'left third' : x > 0.33 ? 'right third' : 'center'}${y < -0.33 ? ', lower third' : y > 0.33 ? ', upper third' : ''}`
     const gait = e.gait === 'walk' || e.gait === 'jog' || e.gait === 'run'
       ? e.speed > 0.01 && TRAVEL_POSES[e.gait]
       : GAIT_POSES[e.gait]
     const pose = Object.values(e.joints ?? {}).some(value => Math.abs(value) > 0.01) ? 'in the reference pose' : gait
-    const placement = depth <= 0 ? position : `at the ${position}`
     return `${size.charAt(0).toUpperCase()+size.slice(1)} ${angle} view with a ${cam.focalLength.toFixed(0)}mm lens. ${subjectLabel(scene, entity)} is ${[pose, facing, placement].filter(Boolean).join(', ')}.`
   }).join(' ')
 }

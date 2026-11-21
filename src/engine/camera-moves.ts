@@ -39,6 +39,7 @@ export interface CameraMoveContext {
   camera: { x: number; y: number; z: number; pan: number; tilt: number; focalLength: number }
   duration: number
   preserveFraming?: boolean
+  aimHeight?: number
 }
 
 export interface CameraMarkSpec {
@@ -726,7 +727,7 @@ const followBehind: CameraMovePreset = {
       ts.map((t) => {
         const s = ctx.subjectAt(t)
         const back = forward(s.heading)
-        const target = aimPoint(s, ctx.subjectHeight)
+        const target = { ...s, y: s.y + (ctx.aimHeight ?? ctx.subjectHeight * 0.8) }
         return {
           t,
           pos: { x: s.x - back.x * distance, y: s.y + height, z: s.z - back.z * distance },
@@ -755,7 +756,7 @@ const leadTheSubject: CameraMovePreset = {
       ts.map((t) => {
         const s = ctx.subjectAt(t)
         const fwd = forward(s.heading)
-        const target = aimPoint(s, ctx.subjectHeight)
+        const target = { ...s, y: s.y + (ctx.aimHeight ?? ctx.subjectHeight * 0.8) }
         return {
           t,
           pos: { x: s.x + fwd.x * distance, y: s.y + height, z: s.z + fwd.z * distance },

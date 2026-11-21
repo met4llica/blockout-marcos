@@ -385,11 +385,17 @@ async function execute(action: string, params: Params): Promise<unknown> {
           track = { entityId, marks: [] }
           target.tracks.push(track)
         }
-        const mark = createActorMark({ x, y, z }, time, gait ?? (track.marks.length === 0 ? 'stand' : 'walk'))
+        const inherited = track.marks.find(mark => mark.time === time && mark.poseSample &&
+          mark.position.x === x && mark.position.y === y && mark.position.z === z)
+        const mark = inherited ?? createActorMark({ x, y, z }, time, gait ?? (track.marks.length === 0 ? 'stand' : 'walk'))
+        if (gait && gait !== mark.gait) {
+          mark.gait = gait
+          delete mark.poseSample
+        }
         if (heading !== undefined) mark.arriveHeading = toRad(heading)
         if (joints !== undefined) mark.joints = joints as Record<string, number>
         if (attachTo !== undefined) mark.attachTo = attachTo
-        track.marks.push(mark)
+        if (!inherited) track.marks.push(mark)
         markId = mark.id
       })
       return { added: true, markId }
@@ -509,7 +515,7 @@ async function execute(action: string, params: Params): Promise<unknown> {
           `Unknown presetId "${presetId}". Valid: ${CAMERA_MOVE_PRESETS.map((p) => p.id).join(', ')}`
         )
       }
-      requireManager().applyCameraMove(presetId)
+      if (!requireManager().applyCameraMove(presetId)) throw new Error('The camera move needs a subject and active shot. Continuations need the sticks rig to preserve the inherited view.')
       return { applied: presetId }
     }
 

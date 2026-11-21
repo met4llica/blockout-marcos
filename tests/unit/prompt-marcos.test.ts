@@ -7,8 +7,82 @@ import { generateMarcosPrompt } from '@engine/prompt-marcos'
 import { imageGuidePrompt } from '@engine/reel'
 import { choreographMotion } from '@engine/sequences'
 import { shotFrameTiming } from '@engine/frame-timing'
+import { CAMERA_MOVE_PRESETS } from '@engine/camera-moves'
+import { ShotEvaluator } from '@engine/evaluate'
+import { createContinuationShot } from '@engine/shot-continuation'
 
 describe('Marcos mark-derived prompt', () => {
+  it('omits a labeled and tracked street and describes offscreen subjects grammatically', () => {
+    const scene = createScene(1), shot = scene.shots[0]!
+    const street = createEntity('env.residentialStreet', 'Residential Street', { x: 0, y: 0, z: 0 })
+    street.label = { text: 'Residential Street', color: '#fff' }
+    const actor = createEntity('person.man', 'Lead', { x: 2, y: 0, z: -3 })
+    scene.entities.push(street, actor)
+    shot.camera.marks = [createCameraMark({ x: 0, y: 1.5, z: 0 }, 0, 0, 0, 35)]
+    scene.blocking[0]!.tracks.push({ entityId: street.id, marks: [createActorMark(street.transform.position, 0, 'stand')] })
+    const prompt = generateMarcosPrompt(scene, shot)
+    expect(prompt).toContain('Location: Residential Street')
+    expect(prompt).not.toContain('reference file for Residential Street')
+    expect(prompt).not.toContain('Residential Street is')
+    expect(prompt).toContain(', partially outside the frame.')
+    expect(prompt).not.toContain('at the partially')
+  })
+
+  it('merges timing noise from Lead the Subject while retaining the stop at four seconds', () => {
+    const scene = createScene(1), shot = scene.shots[0]!
+    const actor = createEntity('person.man', 'Lead', { x: 0, y: 0, z: -6 })
+    actor.transform.rotationY = Math.PI
+    scene.entities.push(actor)
+    scene.blocking[0]!.tracks.push({ entityId: actor.id, marks: [
+      createActorMark(actor.transform.position, 0, 'walk'),
+      createActorMark({ x: 0, y: 0, z: -1.5 }, 4, 'stand')
+    ] })
+    const evaluator = new ShotEvaluator(scene, shot)
+    const preset = CAMERA_MOVE_PRESETS.find(item => item.id === 'lead-the-subject')!
+    shot.camera.movePresetId = preset.id
+    shot.camera.marks = preset.generate({
+      subjectAt: time => {
+        const entity = evaluator.evaluate(time).entities[0]!
+        return { ...entity.position, heading: entity.heading }
+      },
+      subjectHeight: 1.8, camera: { x: 0, y: 1.5, z: -3, pan: Math.PI, tilt: -.05, focalLength: 35 },
+      duration: 5, preserveFraming: true
+    }).map((mark, index) => ({ ...mark, id: String(index) }))
+    const headings = generateMarcosPrompt(scene, shot).match(/^.+ s \|.+$/gm) ?? []
+    expect(headings).toHaveLength(2)
+    expect(headings[0]).toMatch(/^0.0-4.0 s .*Lead walks$/)
+    expect(headings[1]).toMatch(/^4.0-5.0 s .*Lead pauses$/)
+  })
+
+  it('renders and describes the initial pivot before the exit walk', () => {
+    const scene = createScene(1), source = scene.shots[0]!
+    const actor = createEntity('person.man', 'Lead', { x: 0, y: 0, z: -1.5 })
+    actor.transform.rotationY = Math.PI
+    scene.entities.push(actor)
+    const shot = createContinuationShot(scene, source, 'Exit')
+    shot.duration = 4
+    const track = scene.blocking.find(take => take.id === shot.blockingTakeId)!.tracks[0]!
+    track.marks.push(
+      createActorMark({ x: 0, y: 0, z: -1.6 }, 0.8, 'walk'),
+      createActorMark({ x: 0, y: 0, z: -5.5 }, 4, 'walk')
+    )
+    const mid = new ShotEvaluator(scene, shot).evaluate(0.4).entities[0]!
+    expect(mid.heading).toBeCloseTo(Math.PI / 2)
+    expect(mid.gait).toBe('stand')
+    expect(mid.position).toEqual(actor.transform.position)
+    const prompt = generateMarcosPrompt(scene, shot)
+    expect(prompt).toMatch(/0\.0-0\.8 s \| .+Lead turns in place/)
+    expect(prompt).toMatch(/0\.8-4\.0 s \| .+Lead walks/)
+  })
+
+  it('leaves air beneath both feet and above the head in a full portrait shot', () => {
+    const height = 1.78
+    const frame = frameSubject('FS', height, 'super35', 35, '9:16')
+    const half = (frame.distance - 0.25) * Math.tan(verticalFov('super35', 35, '9:16') / 2)
+    expect(frame.targetHeight / half).toBeLessThan(0.96)
+    expect((height * 1.08 - frame.targetHeight) / half).toBeLessThan(0.96)
+  })
+
   it('uses real segment times, preset names, actor verbs and final evaluated state', () => {
     const scene = createScene(1), shot = scene.shots[0]!
     const actor = createEntity('person.man', 'Actor', { x: 0, y: 0, z: 0 })

@@ -40,13 +40,14 @@ function motionAt(marks: readonly ActorMark[], time: number): string | undefined
 
 function actorBeat(a: EntityState, b: EntityState, gait: EntityState['gait'], motion?: string): ActorBeat {
   const displacement = difference(a.position, b.position)
-  const travel = length(displacement) > 0.0001 ? displacement : undefined
   const turn = angleDelta(a.heading, b.heading)
+  const turningInPlace = gait === 'stand' && Math.abs(turn) > 1e-7
+  const travel = !turningInPlace && length(displacement) > 0.0001 ? displacement : undefined
   const joints = new Set([...Object.keys(a.joints ?? {}), ...Object.keys(b.joints ?? {})])
   return {
     travel,
     gait: travel ? gait : undefined,
-    turn: !travel && Math.abs(turn) > 0.002 ? Math.sign(turn) : 0,
+    turn: !travel && (turningInPlace || Math.abs(turn) > 0.002) ? Math.sign(turn) : 0,
     pose: [...joints].some(joint => Math.abs((b.joints?.[joint] ?? 0) - (a.joints?.[joint] ?? 0)) > 0.002),
     motion
   }
@@ -92,11 +93,39 @@ function compatible(a: Beat, b: Beat): boolean {
   if (x.orbit || y.orbit) {
     if (Math.sign(x.orbit) !== Math.sign(y.orbit)) return false
   } else if (!sameDirection(x.travel, y.travel)) return false
+  return sameActorActions(a, b)
+}
+
+function sameActorActions(a: Beat, b: Beat): boolean {
   return a.actors.every((actor, i) => {
     const other = b.actors[i]!
     if (actor.motion || other.motion) return actor.motion === other.motion
     return actor.gait === other.gait && actor.turn === other.turn && actor.pose === other.pose && sameDirection(actor.travel, other.travel)
   })
+}
+
+function mergeShortPresetBeats(beats: Beat[]): Beat[] {
+  const duration = (beat: Beat): number => beat.end - beat.start
+  for (let index = 0; index < beats.length;) {
+    const beat = beats[index]!
+    const neighbors = [index - 1, index + 1].filter(i => beats[i] && sameActorActions(beat, beats[i]!))
+    if (duration(beat) >= 0.5 || !neighbors.length) {
+      index++
+      continue
+    }
+    const neighbor = neighbors.reduce((a, b) => duration(beats[a]!) >= duration(beats[b]!) ? a : b)
+    const other = beats[neighbor]!
+    const camera = duration(other) >= duration(beat) ? other.camera : beat.camera
+    index = Math.min(index, neighbor)
+    beats.splice(index, 2, {
+      ...other,
+      start: Math.min(beat.start, other.start),
+      end: Math.max(beat.end, other.end),
+      camera: { ...camera, orbit: beat.camera.orbit + other.camera.orbit }
+    })
+    index = Math.max(0, index - 1)
+  }
+  return beats
 }
 
 export function promptBeats(
@@ -159,7 +188,7 @@ export function promptBeats(
     previous = beat
     a = b
   }
-  return beats
+  return shot.camera.movePresetId ? mergeShortPresetBeats(beats) : beats
 }
 
 const TRAVEL_VERBS: Partial<Record<EntityState['gait'], string>> = {

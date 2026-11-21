@@ -80,6 +80,8 @@ export interface FramingResult {
   targetHeight: number
 }
 
+export const PORTRAIT_FULL_HEIGHT = 1.08
+
 /**
  * Auto-framing: at the given lens/sensor/aspect, how far from the subject
  * must the camera be to achieve the shot size, and at what height should it
@@ -103,7 +105,11 @@ export function frameSubject(
   const frameHeightAtSubject = visibleHeight / spec.fillFraction
   const distance = frameHeightAtSubject / (2 * Math.tan(vfov / 2))
   // Aim at the vertical center of the visible region (top of head down).
-  const targetHeight = subjectHeight * (portrait ? 1.08 : 1) - visibleHeight / 2
+  const targetHeight = subjectHeight * (portrait ? PORTRAIT_FULL_HEIGHT : 1) - visibleHeight / 2
+  if (portrait && size === 'FS') {
+    const height = subjectHeight * PORTRAIT_FULL_HEIGHT
+    return { distance: height / (2 * Math.tan(vfov / 2) * 0.9) + 0.25, targetHeight: height / 2 }
+  }
   return { distance, targetHeight }
 }
 

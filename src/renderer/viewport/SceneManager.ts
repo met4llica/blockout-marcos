@@ -28,6 +28,7 @@ import {
 import { entityHeight } from '@engine/assets'
 import { headingOf } from '@engine/path'
 import { CAMERA_MOVE_PRESETS } from '@engine/camera-moves'
+import { continuationCameraSpecs } from '@engine/shot-continuation'
 import type { Entity, LightingPresetId, Scene as DocScene, Shot } from '@engine/types'
 import { useStore, selectedEntityIds } from '../store'
 import { on } from '../bus'
@@ -1731,29 +1732,41 @@ export class SceneManager {
    * flying plane or a walking actor. Enables aim-lock tracking when the move
    * calls for it. One undo step; adjust any mark afterwards.
    */
-  applyCameraMove(presetId: string): void {
+  applyCameraMove(presetId: string): boolean {
     const s = this.currentState()
     const preset = CAMERA_MOVE_PRESETS.find((p) => p.id === presetId)
-    if (!preset || !this.shot || !this.evaluator || !this.docScene) return
+    if (!preset || !this.shot || !this.evaluator || !this.docScene) return false
     const subjects = this.framingSubjects()
     const subject = subjects[0]
     if (!subject) {
       s.toast('Place a subject first — camera moves are built around one.', 'info')
-      return
+      return false
     }
     const entity = this.docScene.entities.find((e) => e.id === subject.id)!
     const evaluator = this.evaluator
     const cam0 = evaluator.evaluate(0).camera
     const duration = this.shot.duration
-    const specs = preset.generate({
-      subjectAt: (t) => {
-        const st = evaluator.evaluate(Math.min(Math.max(t, 0), duration))
-        const es = st.entities.find((e) => e.entityId === subject.id)
-        return es
-          ? { x: es.position.x, y: es.position.y, z: es.position.z, heading: es.heading }
-          : { x: subject.pos.x, y: subject.pos.y, z: subject.pos.z, heading: 0 }
-      },
-      subjectHeight: entityHeight(entity.assetId, entity.transform.scale, entity.params),
+    const subjectAt = (t: number) => {
+      const es = evaluator.evaluate(t).entities.find((e) => e.entityId === subject.id)
+      return es ? { ...es.position, heading: es.heading } : { ...subject.pos, heading: 0 }
+    }
+    const firstSubject = subjectAt(0)
+    const subjectHeight = entityHeight(entity.assetId, entity.transform.scale, entity.params)
+    const continuation = this.shot.continuationOf || this.docScene.blocking
+      .find(take => take.id === this.shot!.blockingTakeId)?.tracks.some(track => track.marks.some(mark => mark.poseSample))
+    if (continuation && this.shot.camera.rig !== 'sticks') {
+      s.toast('Use the sticks rig to apply a preset from the inherited camera pose.', 'info')
+      return false
+    }
+    const portraitFollow = this.shot.aspect === '9:16' && entity.assetId.startsWith('person.') &&
+      (preset.id === 'lead-the-subject' || preset.id === 'follow-behind')
+    const aimHeight = preset.category === 'orbit & arc'
+      ? cam0.position.y - firstSubject.y + Math.tan(cam0.tilt) * Math.hypot(cam0.position.x - firstSubject.x, cam0.position.z - firstSubject.z)
+      : portraitFollow ? frameSubjectMath('FS', subjectHeight, this.shot.camera.sensorId, cam0.focalLength, this.shot.aspect).targetHeight
+        : undefined
+    const generated = preset.generate({
+      subjectAt,
+      subjectHeight,
       camera: {
         x: cam0.position.x,
         y: cam0.position.y,
@@ -1763,8 +1776,18 @@ export class SceneManager {
         focalLength: cam0.focalLength
       },
       duration,
-      preserveFraming: this.shot.aspect === '9:16'
+      preserveFraming: this.shot.aspect === '9:16',
+      aimHeight
     })
+    if (continuation && preset.track && aimHeight !== undefined && preset.category === 'orbit & arc') {
+      for (const mark of generated) {
+        const target = subjectAt(mark.time)
+        mark.tilt = Math.atan2(target.y + aimHeight - mark.position.y, Math.hypot(target.x - mark.position.x, target.z - mark.position.z))
+      }
+    }
+    const specs = continuation
+      ? continuationCameraSpecs(generated, cam0, subjectAt, aimHeight ?? subjectHeight * 0.8)
+      : generated
     const shotId = this.shot.id
     const marks = specs.map((spec) => ({
       id: newId('cmark'),
@@ -1776,7 +1799,8 @@ export class SceneManager {
       pan: spec.pan,
       tilt: spec.tilt,
       roll: spec.roll,
-      focalLength: spec.focalLength
+      focalLength: spec.focalLength,
+      focusDistance: continuation ? cam0.focusDistance : undefined
     }))
     s.mutate(`camera move: ${preset.name}`, (doc) => {
       for (const scene of doc.scenes) {
@@ -1787,12 +1811,13 @@ export class SceneManager {
         shot.camera.movePresetId = preset.id
         // Aim-lock moves stay glued to the subject even if marks are re-timed
         // or dragged; framed moves (whip pan, static pan) aim by their marks.
-        if (preset.track) {
+        if (preset.track && !continuation) {
           shot.camera.trackEntityId = subject.id
-          if (preset.category === 'orbit & arc') shot.camera.trackHeight = cam0.position.y - subject.pos.y + Math.tan(cam0.tilt) * Math.hypot(cam0.position.x-subject.pos.x,cam0.position.z-subject.pos.z)
-          else delete shot.camera.trackHeight
+          shot.camera.trackHeight = aimHeight
+        } else {
+          delete shot.camera.trackEntityId
+          delete shot.camera.trackHeight
         }
-        else delete shot.camera.trackEntityId
       }
     })
     s.setSelection({ kind: 'camera' })
@@ -1800,6 +1825,7 @@ export class SceneManager {
       `${preset.name} on ${entity.label?.text || entity.name} — ▶ to watch, then drag any mark to adjust.`,
       'success'
     )
+    return true
   }
 
   /**
