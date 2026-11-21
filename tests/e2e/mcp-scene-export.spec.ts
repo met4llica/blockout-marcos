@@ -104,8 +104,28 @@ test('three vertical continuation shots through the MCP stdio bridge', async () 
     await expect(call('add_camera_mark', { time: 5 })).rejects.toThrow('shot duration')
     const { entityId: actor } = await call<{ entityId: string }>('add_entity', { assetId: 'person.man', x: 0, z: -2, label: 'Lead' })
     const { entityId: prop } = await call<{ entityId: string }>('add_entity', { assetId: 'prop.bottle', x: 0.7, z: -2, label: 'Bottle' })
-    await call('add_camera_mark', { time: 0, x: 0.25, y: 1.1, z: 2, panDeg: 0, tiltDeg: 0, focalLength: 35 })
-    await call('add_actor_mark', { entityId: actor, time: 0, x: 0, z: -2, gait: 'gesture', joints: { headY: 0.2 } })
+    const { markId: cameraMark } = await call<{ markId: string }>('add_camera_mark', { time: 0, x: 0.25, y: 1.1, z: 2, panDeg: 0, tiltDeg: 0, focalLength: 35 })
+    const { markId: actorMark } = await call<{ markId: string }>('add_actor_mark', { entityId: actor, time: 0, x: 0, z: -2, gait: 'gesture', joints: { headY: 0.2 } })
+    await call('update_actor_mark', { entityId: actor, markId: actorMark, arriveHeadingDeg: 20, hold: 0.3, joints: { headY: 0.35 } })
+    await call('update_camera_mark', { markId: cameraMark, rollDeg: 5, hold: 0.25 })
+    await call('delete_actor_mark', { entityId: actor, markId: actorMark })
+    expect(await call('undo')).toEqual({ undone: true })
+    await call('delete_camera_mark', { markId: cameraMark })
+    expect(await call('undo')).toEqual({ undone: true })
+    const reference = join(root, 'identity.png')
+    writeFileSync(reference, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pfoAAAAASUVORK5CYII=', 'base64'))
+    const { cardId } = await call<{ cardId: string }>('import_continuity_reference', {
+      sourcePath: reference, role: 'identity', entityId: actor, assign: false
+    })
+    await call('assign_continuity', { cardId })
+    await call('set_reel', { scope: 'scene', hook: 'Watch the lead', voice: [{ start: 4, end: 5, text: 'Across the cut.' }] })
+    await call('save_project')
+    await call('open_project', { path })
+    expect(await shot()).toMatchObject({
+      continuityIds: [cardId],
+      actorMarks: [{ entityId: actor, marks: [{ id: actorMark, hold: 0.3, arriveHeading: Math.PI / 9, joints: { headY: 0.35 } }] }],
+      cameraMarks: [{ id: cameraMark, hold: 0.25, rollDeg: 5 }]
+    })
     await call('add_actor_mark', { entityId: actor, time: 4.6, x: 0.7, z: -2.4, gait: 'walk', joints: { headY: 0.55, elbowR: -0.6 } })
     await call('add_actor_mark', { entityId: prop, time: 0, x: 0.7, y: 0.9, z: -2 })
     await call('add_actor_mark', { entityId: prop, time: 4.6, x: 0.9, y: 0.7, z: -2.2 })

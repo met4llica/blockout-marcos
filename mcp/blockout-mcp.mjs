@@ -39,6 +39,19 @@ const PROTOCOL_VERSION = '2024-11-05'
 
 /* --------------------------------- tools -------------------------------- */
 
+const number = { type: 'number' }
+const string = { type: 'string' }
+const nullableString = { type: ['string', 'null'] }
+const boolean = { type: 'boolean' }
+const timedCues = { type: 'array', items: {
+  type: 'object', properties: { start: number, end: number, text: string },
+  required: ['start', 'end', 'text'], additionalProperties: false
+} }
+const markPatch = { x: number, y: number, z: number, time: number, hold: { type: 'number', minimum: 0 } }
+const editTool = (name, description, properties = {}, required = []) => ({
+  name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false }
+})
+
 // Each tool name maps to a control action of the SAME name; the tool's input
 // object is passed through verbatim as that action's params.
 const TOOLS = [
@@ -52,6 +65,32 @@ const TOOLS = [
     }, required: ['path'], additionalProperties: false }
   })),
   { name: 'save_project', description: 'Save the current project.json.', inputSchema: { type: 'object', additionalProperties: false } },
+  editTool('undo', 'Undo the last project edit.'),
+  editTool('update_actor_mark', 'Patch a mark in the active blocking take (shared by its coverage shots). Angles are degrees, joint offsets radians. Null clears optional heading, joints, or attachment.', {
+    entityId: string, markId: string, ...markPatch, gait: string,
+    arriveHeadingDeg: { type: ['number', 'null'] }, attachTo: nullableString,
+    joints: { type: ['object', 'null'], additionalProperties: number }
+  }, ['entityId', 'markId']),
+  editTool('delete_actor_mark', 'Remove an actor mark by its stable ID.', { entityId: string, markId: string }, ['entityId', 'markId']),
+  editTool('update_camera_mark', 'Patch a mark on the active camera. Angles are degrees. Aim lock, if active, overrides pan and tilt.', {
+    markId: string, ...markPatch, panDeg: number, tiltDeg: number, rollDeg: number, focalLength: number
+  }, ['markId']),
+  editTool('delete_camera_mark', 'Remove a mark from the active camera by its stable ID.', { markId: string }, ['markId']),
+  editTool('import_continuity_reference', 'Copy a local image into the project and append it to a card. Supply cardId for an existing card or role to create one. Assigns the card to the active shot by default.', {
+    sourcePath: string, cardId: string, role: { enum: ['identity', 'wardrobe', 'location', 'props', 'lighting'] },
+    entityId: string, notes: string, assign: boolean
+  }, ['sourcePath']),
+  editTool('assign_continuity', 'Assign or unassign an existing scene continuity card on the active shot.', {
+    cardId: string, assigned: boolean
+  }, ['cardId']),
+  editTool('set_reel', 'Patch the scene or shot reel layer. Cue times are seconds relative to the chosen scope. A supplied list replaces that list.', {
+    scope: { enum: ['scene', 'shot'] }, hook: string, texts: timedCues, voice: timedCues, music: string, ambience: string
+  }),
+  editTool('import_variant', 'Copy a local generated clip into the project for the active shot and select it by default.', {
+    sourcePath: string, name: string, select: boolean
+  }, ['sourcePath']),
+  editTool('select_variant', 'Select an imported variant by ID or clear the selection with null.', { variantId: nullableString }, ['variantId']),
+  editTool('set_splice_notes', 'Set notes for the cut entering the active shot.', { notes: string }, ['notes']),
   { name: 'list_shots', description: 'List shots in scene order with stable IDs and the active shot ID.', inputSchema: { type: 'object', additionalProperties: false } },
   { name: 'select_shot', description: 'Select a shot by ID and reset its playhead.', inputSchema: {
     type: 'object', properties: { shotId: { type: 'string' } }, required: ['shotId'], additionalProperties: false

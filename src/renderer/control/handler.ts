@@ -14,8 +14,9 @@ import { newId } from '@engine/ids'
 import { renderStillPngForTest } from '../export/exporter'
 import { ShotEvaluator } from '@engine/evaluate'
 import { GAITS } from '@engine/gaits'
+import { emptyReel } from '@engine/reel'
 import { getSceneManager } from '../export/scene-access'
-import type { AspectId, GaitId, LightingPresetId, Scene, Shot } from '@engine/types'
+import type { ActorMark, AspectId, CameraMark, ContinuityCard, ContinuityRole, GaitId, LightingPresetId, MarkBase, ReelLayer, Scene, Shot, TimedReelText } from '@engine/types'
 import type { ChoreoKind, FormationId, RoutineSpec } from '@engine/choreography'
 import type { FramingKind } from '../bus'
 import { cancelExportJob, exportBusy, exportStatus, listExportJobs, startExportJob } from './export-jobs'
@@ -76,23 +77,102 @@ function markTime(params: Params, shot: Shot): number {
   return time
 }
 
+function jointOffsets(value: unknown): Record<string, number> {
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      !Object.values(value).every((offset) => typeof offset === 'number' && Number.isFinite(offset))) {
+    throw new Error('joints must be an object mapping joint names to finite radians.')
+  }
+  return value as Record<string, number>
+}
+
+function markPatch(params: Params, shot: Shot, mark: MarkBase): Partial<MarkBase> {
+  const hold = numberParam(params, 'hold') ?? mark.hold
+  if (hold < 0) throw new Error('hold must be nonnegative.')
+  return {
+    time: params.time === undefined ? mark.time : markTime(params, shot),
+    hold,
+    position: {
+      x: numberParam(params, 'x') ?? mark.position.x,
+      y: numberParam(params, 'y') ?? mark.position.y,
+      z: numberParam(params, 'z') ?? mark.position.z
+    }
+  }
+}
+
+function actorPatch(params: Params, shot: Shot, mark: ActorMark, scene: Scene, entityId: string): ActorMark {
+  const gait = (textParam(params, 'gait') ?? mark.gait) as GaitId
+  if (!Object.hasOwn(GAITS, gait)) throw new Error(`Unknown gait "${gait}".`)
+  const heading = params.arriveHeadingDeg === null ? undefined : numberParam(params, 'arriveHeadingDeg')
+  const attachTo = params.attachTo === null ? undefined : textParam(params, 'attachTo')
+  if (attachTo !== undefined && (attachTo === entityId || !scene.entities.some((entity) => entity.id === attachTo))) {
+    throw new Error('attachTo must be the ID of another entity in the active scene.')
+  }
+  const result = { ...mark, ...markPatch(params, shot, mark), gait }
+  if (heading !== undefined) result.arriveHeading = toRad(heading)
+  if (params.arriveHeadingDeg === null) delete result.arriveHeading
+  if (attachTo !== undefined) result.attachTo = attachTo
+  if (params.attachTo === null) delete result.attachTo
+  if (params.joints === null) delete result.joints
+  else if (params.joints !== undefined) result.joints = jointOffsets(params.joints)
+  if (gait !== mark.gait) delete result.poseSample
+  return result
+}
+
+function cameraPatch(params: Params, shot: Shot, mark: CameraMark): CameraMark {
+  const focalLength = numberParam(params, 'focalLength') ?? mark.focalLength
+  const angle = (key: string, previous: number): number => {
+    const degrees = numberParam(params, key)
+    return degrees === undefined ? previous : toRad(degrees)
+  }
+  if (focalLength <= 0) throw new Error('focalLength must be greater than zero.')
+  return {
+    ...mark, ...markPatch(params, shot, mark), focalLength,
+    pan: angle('panDeg', mark.pan), tilt: angle('tiltDeg', mark.tilt), roll: angle('rollDeg', mark.roll)
+  }
+}
+
+function reelPatch(params: Params, duration: number): Partial<ReelLayer> {
+  const patch: Partial<ReelLayer> = {}
+  for (const key of ['hook', 'music', 'ambience'] as const) {
+    const value = textParam(params, key)
+    if (value !== undefined) patch[key] = value
+  }
+  for (const key of ['texts', 'voice'] as const) {
+    const values = params[key]
+    if (values === undefined) continue
+    if (!Array.isArray(values)) throw new Error(`${key} must be an array of timed cues.`)
+    patch[key] = values.map((value: unknown): TimedReelText => {
+      if (!value || typeof value !== 'object') throw new Error(`Invalid ${key} cue.`)
+      const cue = value as Params
+      const start = numberParam(cue, 'start'), end = numberParam(cue, 'end'), text = textParam(cue, 'text')
+      if (start === undefined || end === undefined || !text?.trim() || start < 0 || start >= end || end > duration) {
+        throw new Error(`Each ${key} cue needs text and 0 <= start < end <= ${duration} seconds.`)
+      }
+      return { start, end, text }
+    })
+  }
+  return patch
+}
+
 const aspects: readonly AspectId[] = ['16:9', '9:16', '2.39:1', '4:3', '1:1']
 const lightingPresets: readonly LightingPresetId[] = ['day', 'goldenHour', 'night', 'interiorWarm', 'interiorCool', 'club', 'middaySky', 'goldenHourSky', 'blueHourSky']
 let projectOperation = false
 let pendingEdits = 0
 
 const projectActions = new Set(['create_project', 'open_project', 'save_project'])
+const markActions = ['update_actor_mark', 'delete_actor_mark', 'update_camera_mark', 'delete_camera_mark']
+const layerActions = ['import_continuity_reference', 'assign_continuity', 'set_reel', 'import_variant', 'select_variant', 'set_splice_notes']
 const editActions = new Set([
   'select_shot', 'reorder_shots', 'new_shot', 'set_shot', 'add_entity', 'move_entity', 'delete_entity',
   'add_actor_mark', 'add_camera_mark', 'clear_camera_marks', 'apply_framing', 'apply_camera_move',
   'set_track_subject', 'apply_action_preset', 'spawn_sequence', 'spawn_choreography', 'choreograph_entities',
   'import_scan', 'set_scan_transform', 'remove_scan', 'snap_to_ground', 'set_time', 'play', 'stop', 'set_reference',
-  'save_preset', 'apply_preset', 'screenshot'
+  'save_preset', 'apply_preset', 'screenshot', 'undo', ...markActions, ...layerActions
 ])
 const shotActions = new Set([
   'set_shot', 'add_actor_mark', 'add_camera_mark', 'clear_camera_marks', 'apply_framing', 'apply_camera_move',
   'set_track_subject', 'apply_action_preset', 'spawn_sequence', 'spawn_choreography', 'choreograph_entities',
-  'set_time', 'play', 'set_reference', 'screenshot'
+  'set_time', 'play', 'set_reference', 'screenshot', ...markActions, ...layerActions
 ])
 
 function summary(): unknown {
@@ -111,6 +191,8 @@ function summary(): unknown {
           id: scene.id,
           name: scene.name,
           lighting: (shot?.environment ?? scene.environment).lighting,
+          continuity: scene.continuity ?? [],
+          reel: scene.reel,
           entities: scene.entities.map((e) => ({
             id: e.id,
             name: e.name,
@@ -144,17 +226,25 @@ function summary(): unknown {
           aspect: shot.aspect,
           blockingTakeId: shot.blockingTakeId,
           environment: shot.environment ?? scene?.environment,
+          continuityIds: shot.continuityIds ?? [],
+          reel: shot.reel,
+          variants: shot.variants ?? [],
+          activeVariantId: shot.activeVariantId ?? null,
+          spliceNotes: shot.spliceNotes,
           actorMarks: take?.tracks ?? [],
           evaluated: scene ? new ShotEvaluator(scene, shot).evaluate(s.time) : undefined,
           camera: shot.cameraName ?? 'A',
           cameraMarks: shot.camera.marks.map((m, i) => ({
             index: i + 1,
+            id: m.id,
             time: m.time,
+            hold: m.hold,
             x: m.position.x,
             y: m.position.y,
             z: m.position.z,
             panDeg: toDeg(m.pan),
             tiltDeg: toDeg(m.tilt),
+            rollDeg: toDeg(m.roll),
             focalLength: m.focalLength
           }))
         }
@@ -373,10 +463,7 @@ async function execute(action: string, params: Params): Promise<unknown> {
         throw new Error('attachTo must be the ID of another entity in the active scene.')
       }
       const { joints } = params
-      if (joints !== undefined && (!joints || typeof joints !== 'object' || Array.isArray(joints) ||
-          !Object.values(joints).every((value) => typeof value === 'number' && Number.isFinite(value)))) {
-        throw new Error('joints must be an object mapping joint names to finite radians.')
-      }
+      const offsets = joints === undefined ? undefined : jointOffsets(joints)
       let markId = ''
       s.mutate('agent: actor mark', (doc) => {
         const target = doc.scenes.find((item) => item.id === scene.id)!.blocking.find((item) => item.id === take.id)!
@@ -393,7 +480,7 @@ async function execute(action: string, params: Params): Promise<unknown> {
           delete mark.poseSample
         }
         if (heading !== undefined) mark.arriveHeading = toRad(heading)
-        if (joints !== undefined) mark.joints = joints as Record<string, number>
+        if (offsets !== undefined) mark.joints = offsets
         if (attachTo !== undefined) mark.attachTo = attachTo
         if (!inherited) track.marks.push(mark)
         markId = mark.id
@@ -423,6 +510,139 @@ async function execute(action: string, params: Params): Promise<unknown> {
       requireShot()
       s.clearCameraMarks()
       return { cleared: true }
+
+    case 'update_actor_mark':
+    case 'delete_actor_mark':
+    case 'update_camera_mark':
+    case 'delete_camera_mark': {
+      const shot = requireShot(), scene = s.scene()!
+      const markId = textParam(params, 'markId')
+      const deleting = action.startsWith('delete_')
+      if (action.endsWith('actor_mark')) {
+        const entityId = textParam(params, 'entityId')
+        const track = scene.blocking.find(take => take.id === shot.blockingTakeId)?.tracks.find(item => item.entityId === entityId)
+        const mark = track?.marks.find(item => item.id === markId)
+        if (!entityId || !mark) throw new Error('Unknown actor mark in the active blocking take.')
+        const updated = deleting ? undefined : actorPatch(params, shot, mark, scene, entityId)
+        s.mutate(`agent: ${action}`, (doc) => {
+          const take = doc.scenes.find(item => item.id === scene.id)!.blocking.find(item => item.id === shot.blockingTakeId)!
+          const target = take.tracks.find(item => item.entityId === entityId)!
+          target.marks = target.marks.flatMap(item => item.id === markId ? (updated ? [updated] : []) : [item])
+          if (!target.marks.length) take.tracks = take.tracks.filter(item => item !== target)
+        })
+      } else {
+        const mark = shot.camera.marks.find(item => item.id === markId)
+        if (!mark) throw new Error('Unknown mark in the active camera.')
+        const updated = deleting ? undefined : cameraPatch(params, shot, mark)
+        s.mutate(`agent: ${action}`, (doc) => {
+          const target = shotOrDraft(doc.scenes.find(item => item.id === scene.id), shot.id)!
+          target.camera.marks = target.camera.marks.flatMap(item => item.id === markId ? (updated ? [updated] : []) : [item])
+          delete target.camera.movePresetId
+        })
+      }
+      return { markId, deleted: deleting }
+    }
+
+    case 'import_continuity_reference': {
+      const shot = requireShot(), scene = s.scene()!
+      const path = textParam(params, 'sourcePath')
+      const cardId = textParam(params, 'cardId')
+      const role = textParam(params, 'role') as ContinuityRole | undefined
+      const entityId = textParam(params, 'entityId')
+      const notes = textParam(params, 'notes')
+      const assigned = bool(params, 'assign') ?? true
+      if (!path || !/\.(png|jpe?g|webp)$/i.test(path)) throw new Error('sourcePath must point to a PNG, JPEG or WebP image.')
+      if (cardId ? !scene.continuity?.some(card => card.id === cardId)
+        : !role || !['identity', 'wardrobe', 'location', 'props', 'lighting'].includes(role)) {
+        throw new Error('Provide an existing cardId or a valid continuity role.')
+      }
+      if (entityId && !scene.entities.some(entity => entity.id === entityId)) throw new Error('Unknown continuity entity.')
+      if (!s.projectFolder) throw new Error('No project folder. Save the project first.')
+      const imported = await window.blockout.importAsset(s.projectFolder, path)
+      const id = cardId ?? newId('continuity')
+      s.mutate('agent: import continuity reference', (doc) => {
+        const target = doc.scenes.find(item => item.id === scene.id)!
+        const active = shotOrDraft(target, shot.id)!
+        target.continuity ??= []
+        const card: ContinuityCard | undefined = cardId
+          ? target.continuity.find(item => item.id === cardId)
+          : { id, role: role!, notes: '', images: [] }
+        if (!card) throw new Error('Continuity card was removed during import.')
+        if (entityId !== undefined) card.entityId = entityId || undefined
+        if (notes !== undefined) card.notes = notes
+        card.images.push(imported.relativePath)
+        if (!cardId) target.continuity.push(card)
+        if (assigned) active.continuityIds = [...new Set([...(active.continuityIds ?? []), id])]
+      })
+      return { cardId: id, path: imported.relativePath, assigned }
+    }
+
+    case 'assign_continuity': {
+      const shot = requireShot(), scene = s.scene()!
+      const cardId = textParam(params, 'cardId')
+      const assigned = bool(params, 'assigned') ?? true
+      if (!cardId || !scene.continuity?.some(card => card.id === cardId)) throw new Error('Unknown continuity card.')
+      s.mutate('agent: assign continuity', (doc) => {
+        const target = shotOrDraft(doc.scenes.find(item => item.id === scene.id), shot.id)!
+        target.continuityIds = (target.continuityIds ?? []).filter(id => id !== cardId)
+        if (assigned) target.continuityIds.push(cardId)
+      })
+      return { cardId, assigned }
+    }
+
+    case 'set_reel': {
+      const shot = requireShot(), scene = s.scene()!
+      const scope = textParam(params, 'scope') ?? 'shot'
+      if (scope !== 'shot' && scope !== 'scene') throw new Error('scope must be shot or scene.')
+      const duration = scope === 'shot' ? shot.duration : scene.shots.reduce((sum, item) => sum + item.duration, 0)
+      const patch = reelPatch(params, duration)
+      s.mutate('agent: set reel', (doc) => {
+        const active = doc.scenes.find(item => item.id === scene.id)!
+        const target = scope === 'scene' ? active : shotOrDraft(active, shot.id)!
+        target.reel = { ...(target.reel ?? emptyReel()), ...patch }
+      })
+      return { scope }
+    }
+
+    case 'import_variant': {
+      const shot = requireShot(), sceneId = s.sceneId
+      const path = textParam(params, 'sourcePath'), name = textParam(params, 'name')
+      const selected = bool(params, 'select') ?? true
+      if (!path || !/\.(mp4|webm|mov)$/i.test(path)) throw new Error('sourcePath must point to an MP4, WebM or MOV video.')
+      if (!s.projectFolder) throw new Error('No project folder. Save the project first.')
+      const imported = await window.blockout.importAsset(s.projectFolder, path)
+      const variant = { id: newId('variant'), name: name?.trim() || imported.name, path: imported.relativePath }
+      s.mutate('agent: import variant', (doc) => {
+        const active = shotOrDraft(doc.scenes.find(item => item.id === sceneId), shot.id)
+        if (!active) throw new Error('Shot was removed during import.')
+        active.variants = [...(active.variants ?? []), variant]
+        if (selected) active.activeVariantId = variant.id
+      })
+      return { variant, selected }
+    }
+
+    case 'select_variant':
+    case 'set_splice_notes': {
+      const shot = requireShot(), sceneId = s.sceneId
+      const variantId = params.variantId === null ? null : textParam(params, 'variantId')
+      const notes = textParam(params, 'notes')
+      if (action === 'select_variant' && variantId !== null && !shot.variants?.some(item => item.id === variantId)) {
+        throw new Error('Unknown shot variant. Use null to clear the selection.')
+      }
+      if (action === 'set_splice_notes' && notes === undefined) throw new Error('notes is required.')
+      s.mutate(`agent: ${action}`, (doc) => {
+        const target = shotOrDraft(doc.scenes.find(item => item.id === sceneId), shot.id)!
+        if (action === 'select_variant') target.activeVariantId = variantId ?? undefined
+        else target.spliceNotes = notes
+      })
+      return { variantId, notes }
+    }
+
+    case 'undo': {
+      if (!s.undoStack.length) return { undone: false }
+      s.undo()
+      return { undone: true }
+    }
 
     case 'export_status':
       return exportStatus(params.jobId)
