@@ -30,7 +30,7 @@ export function generateMarcosPrompt(scene: Scene, shot: Shot): string {
   const lines=[title,`Target output: one ${shot.duration.toFixed(1)}-second live-action reel, ${shot.aspect}, one continuous shot.`,
     'Reference assignments','@Video1 = reference.mp4: camera movement, framing, subject blocking and timing only. Do not copy placeholder appearance.',
     continuityAssignments(scene,shot).map(r=>`${r.tag} = ${r.path}: ${r.role} only. ${r.notes}`).join('\n') || shot.promptSettings?.references || subjects.map((e,i)=>`@Image${i+1} = [EDIT: reference file for ${e.label?.text||e.name}]; defines identity, wardrobe and appearance only.`).join('\n') || '@Image1 = [EDIT: scene appearance reference].',
-    'Scene',locationLight(scene)]
+    'Scene',shot.promptSettings?.scene?.trim()||locationLight(scene)]
   for(const {start,end,key} of segments){
     const a=evaluator.evaluate(start),b=evaluator.evaluate(end)
     const moving=key.startsWith('travel'),turn=key.startsWith('pan')

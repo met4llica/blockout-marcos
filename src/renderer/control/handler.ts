@@ -234,7 +234,7 @@ async function execute(action: string, params: Params): Promise<unknown> {
       const x = flt(params, 'x') ?? 0
       const z = flt(params, 'z') ?? 0
       const y = flt(params, 'y') ?? 0
-      const gait = (str(params, 'gait') ?? 'walk') as GaitId
+      const gaitParam = str(params, 'gait') as GaitId | undefined
       let ok = false
       s.mutate('agent: actor mark', (doc) => {
         const scene = doc.scenes.find((sc) => sc.id === useStore.getState().sceneId)
@@ -246,6 +246,8 @@ async function execute(action: string, params: Params): Promise<unknown> {
           track = { entityId, marks: [] }
           take.tracks.push(track)
         }
+        // A lone mark is a position, not a walk: default to standing until a second mark exists.
+        const gait: GaitId = gaitParam ?? (track.marks.length === 0 ? 'stand' : 'walk')
         track.marks.push(createActorMark({ x, y, z }, time, gait))
         ok = true
       })
@@ -303,7 +305,7 @@ async function execute(action: string, params: Params): Promise<unknown> {
         const fps = flt(params, 'fps')
         const aspect = str(params, 'aspect') as AspectId | undefined
         if (name) shot.name = name
-        for (const key of ['references', 'sound', 'exclusions'] as const) {
+        for (const key of ['references', 'sound', 'exclusions', 'scene'] as const) {
           const value = str(params, key)
           if (value !== undefined) shot.promptSettings = { ...shot.promptSettings, [key]: value }
         }
@@ -337,12 +339,13 @@ async function execute(action: string, params: Params): Promise<unknown> {
     case 'apply_framing': {
       requireDoc()
       const kind = str(params, 'kind') as FramingKind | undefined
-      if (kind === 'MS' as string || kind === 'CU' as string) {
-        requireManager().autoFrame(kind as 'MS' | 'CU')
+      const sizes = ['EWS', 'WS', 'FS', 'MS', 'MCU', 'CU', 'ECU'] as const
+      if (sizes.includes(kind as (typeof sizes)[number])) {
+        requireManager().autoFrame(kind as (typeof sizes)[number])
         return { applied: kind }
       }
       if (!kind || !['2S', 'OTS', 'REV', 'TOP', 'LOW', 'DUTCH'].includes(kind)) {
-        throw new Error('kind must be one of 2S, OTS, REV, TOP, LOW, DUTCH.')
+        throw new Error('kind must be one of EWS, WS, FS, MS, MCU, CU, ECU, 2S, OTS, REV, TOP, LOW, DUTCH.')
       }
       requireManager().applyFraming(kind)
       return { applied: kind }

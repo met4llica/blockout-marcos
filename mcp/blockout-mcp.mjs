@@ -171,6 +171,7 @@ const TOOLS = [
         references: { type: 'string', description: 'Editable @Image reference assignments saved on the shot.' },
         sound: { type: 'string', description: 'Sound instructions saved on the shot.' },
         exclusions: { type: 'string', description: 'Text after No, saved on the shot.' },
+        scene: { type: 'string', description: 'Location and lighting text for the Scene block of the prompt (replaces the light read from the 3D scene).' },
         aspect: { type: 'string', description: 'Aspect ratio, e.g. "16:9", "9:16", "2.39:1".' },
         fps: { type: 'number', description: 'Frames per second.' }
       },
@@ -189,13 +190,13 @@ const TOOLS = [
   {
     name: 'apply_framing',
     description:
-      'Auto-frame the camera using a preset relative to the labelled subjects: 2S (two-shot), OTS (over-the-shoulder), REV (reverse), TOP (top-down), LOW (low angle), DUTCH (canted).',
+      'Auto-frame the camera using a preset relative to the labelled subjects: shot sizes EWS/WS/FS/MS/MCU/CU/ECU keep the current angle (close-ups face the subject), or 2S (two-shot), OTS (over-the-shoulder), REV (reverse), TOP (top-down), LOW (low angle), DUTCH (canted).',
     inputSchema: {
       type: 'object',
       properties: {
         kind: {
           type: 'string',
-          enum: ['MS', 'CU', '2S', 'OTS', 'REV', 'TOP', 'LOW', 'DUTCH'],
+          enum: ['EWS', 'WS', 'FS', 'MS', 'MCU', 'CU', 'ECU', '2S', 'OTS', 'REV', 'TOP', 'LOW', 'DUTCH'],
           description: 'Framing preset.'
         }
       },

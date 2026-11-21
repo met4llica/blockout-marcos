@@ -222,7 +222,7 @@ export interface Shot {
   /** Inactive cameras — switch via the camera inspector (Cam A/B/C chips). */
   cameraBank?: { name: string; camera: ShotCamera }[]
   notes?: string
-  promptSettings?: { references?: string; sound?: string; exclusions?: string }
+  promptSettings?: { references?: string; sound?: string; exclusions?: string; scene?: string }
   referenceVideo?: ReferenceVideo
   /** Set on shots living in scene.drafts: the main shot this is a version of. */
   draftOf?: string

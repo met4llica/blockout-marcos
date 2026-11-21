@@ -74,3 +74,11 @@ it('keeps the actual procedural head top within portrait framing at the nearer h
    expect((h*1.08-frame.targetHeight)/half).toBeLessThan(1)
  }
 })
+
+it('uses the hand-written scene/light text instead of the 3D lighting preset', () => {
+  const scene = createScene(1), shot = scene.shots[0]!
+  shot.promptSettings = { scene: 'Rain-soaked Vice City street at dusk, pink and teal neon reflections.' }
+  const prompt = generatePrompt(scene, shot, getProfile('seedance-2.5-marcos'))
+  expect(prompt).toContain('Rain-soaked Vice City street at dusk')
+  expect(prompt).not.toContain('soft daylight')
+})
