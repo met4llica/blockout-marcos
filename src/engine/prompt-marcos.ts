@@ -3,6 +3,7 @@ import { promptSubjects, screenDescription, shotLocationLight, subjectLabel } fr
 import { ShotEvaluator } from './evaluate'
 import { shotFrameTiming } from './frame-timing'
 import { actorActions, promptBeats } from './prompt-beats'
+import { physicsLines } from './prompt-physics'
 import { continuityAssignments, continuityPromptLines, shotReelBrief } from './reel'
 import type { Scene, Shot } from './types'
 
@@ -61,6 +62,8 @@ export function generateMarcosPrompt(scene: Scene, shot: Shot, reference: string
     lines.push(`${seconds(start)}-${seconds(end)} s | ${[cameraLabel, ...actions[index]!].join(' / ')}`,
       `Start on: ${screenDescription(scene, shot, a)} ${movement}. ${ending}: ${screenDescription(scene, shot, b)}`)
   }
+
+  lines.push('Physics and contact', physicsLines(beats, names, (shot.environment ?? scene.environment).fog).join('\n'))
 
   const exclusions = shot.promptSettings?.exclusions || '[EDIT: unwanted people, objects, text and effects].'
   const sound = reel.ambience || '[EDIT: ambient sound.]'
