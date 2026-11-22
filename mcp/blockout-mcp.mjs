@@ -156,6 +156,38 @@ const TOOLS = [
     }
   },
   {
+    name: 'import_model',
+    description: 'Import a local GLB, glTF or self-contained FBX into the current project. Returns the entity ID and clip names.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sourcePath: { type: 'string', description: 'Absolute path to the model file.' },
+        x: { type: 'number', description: 'X position in meters (default 0).' },
+        z: { type: 'number', description: 'Z position in meters (default 0).' },
+        animationClip: { type: 'string', description: 'Clip name. Default is the first clip.' },
+        animationOffset: { type: 'number', description: 'Start offset in clip seconds (default 0).' },
+        animationSpeed: { type: 'number', minimum: 0, description: 'Playback rate (default 1). Zero freezes the clip.' }
+      },
+      required: ['sourcePath'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'set_model_animation',
+    description: 'Change clip, offset or playback rate on an imported model. Omitted settings keep their current values.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        entityId: { type: 'string', description: 'Model entity ID from import_model or get_state.' },
+        animationClip: { type: 'string', description: 'Clip name from get_state. Empty selects the first clip.' },
+        animationOffset: { type: 'number', description: 'Start offset in clip seconds.' },
+        animationSpeed: { type: 'number', minimum: 0, description: 'Playback rate. Zero freezes the clip.' }
+      },
+      required: ['entityId'],
+      additionalProperties: false
+    }
+  },
+  {
     name: 'move_entity',
     description: 'Reposition an existing entity. Omitted fields are left unchanged.',
     inputSchema: {

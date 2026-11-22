@@ -232,6 +232,7 @@ function buildMetadata(scene: Scene, shot: Shot, profile: GeneratorProfile): str
 export async function renderStillPngForTest(t: number, width = 320, height = 180): Promise<ArrayBuffer> {
   const manager = getSceneManager()
   if (!manager) throw new Error('no scene manager')
+  await manager.waitForModels()
   const { canvas, renderer } = getExportRenderer()
   canvas.width = width
   canvas.height = height
@@ -312,6 +313,7 @@ async function exportShotPackage(opts: ExportOptions, sceneJob?: SceneShotExport
 
   manager.suspendLive = true
   try {
+    await manager.waitForModels()
     const prepared = sceneJob?.prepared ?? (await prepareShotExports(scene, [shot], profile, opts.passes.clean, folder))[0]!
     const preflight = [prepared.report]
     if (isCancelled()) return { ok: false, error: 'cancelled', preflight }
@@ -450,6 +452,7 @@ export async function exportStillAtPlayhead(
   canvas.height = height
   manager.suspendLive = true
   try {
+    await manager.waitForModels()
     manager.renderFrameAt(renderer, t, width, height, 'clean', { showLabels })
     const png = await canvasPng(canvas)
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')
@@ -634,6 +637,7 @@ export async function exportContactSheet(): Promise<ExportResult> {
   const folder = s.projectFolder
   const manager = getSceneManager()
   if (!scene || !folder || !manager) return { ok: false, error: 'No scene.' }
+  await manager.waitForModels()
   const originalShot = s.shotId
 
   const cell = { w: 640, h: 360 }

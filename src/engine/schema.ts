@@ -148,6 +148,18 @@ export function validateProject(doc: unknown): ValidationIssue[] {
           (typeof sourceFile !== 'string' || normalizeProjectRelativePath(sourceFile) === null)) {
           err(`scenes[${i}].entities[${j}].sourceFile`, 'must be a relative path inside the project')
         }
+        const { animationClip, animationOffset, animationSpeed } = entity as Record<string, unknown>
+        const entityPath = `scenes[${i}].entities[${j}]`
+        if (animationClip !== undefined && typeof animationClip !== 'string') {
+          err(`${entityPath}.animationClip`, 'must be a string')
+        }
+        if (animationOffset !== undefined && !Number.isFinite(animationOffset)) {
+          err(`${entityPath}.animationOffset`, 'must be a finite number')
+        }
+        if (animationSpeed !== undefined &&
+          (typeof animationSpeed !== 'number' || !Number.isFinite(animationSpeed) || animationSpeed < 0)) {
+          err(`${entityPath}.animationSpeed`, 'must be a finite nonnegative number')
+        }
       })
     }
     if (!Array.isArray(scene.blocking) || (scene.blocking as unknown[]).length === 0)

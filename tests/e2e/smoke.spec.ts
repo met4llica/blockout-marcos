@@ -7,10 +7,13 @@
  */
 
 import { _electron as electron, test, expect, type ElectronApplication, type Page } from '@playwright/test'
-import { mkdtempSync, mkdirSync, existsSync, readFileSync, readdirSync } from 'fs'
+import { mkdtempSync, mkdirSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'fs'
 import { execFileSync } from 'child_process'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import type { Object3D } from 'three'
+import { resolveConfigPath } from '../../src/shared/config-paths'
+import { animatedModelFixture } from '../fixtures/animated-model'
 
 let app: ElectronApplication
 let page: Page
@@ -127,6 +130,64 @@ test('rendering is deterministic: same t → byte-identical frames', async () =>
   })
   expect(report.length).toBe(320 * 180 * 4)
   expect(report.diffs).toBe(0)
+})
+
+test('imports a skinned GLB and sidecar glTF and seeks the same pose in the viewport and export', async () => {
+  const { port, token } = JSON.parse(readFileSync(resolveConfigPath('control.json'), 'utf8'))
+  async function control<T>(action: string, params: Record<string, unknown> = {}): Promise<T> {
+    const response = await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ action, params })
+    })
+    const result = await response.json() as { ok: boolean; data: T; error?: string }
+    expect(result.ok, result.error).toBe(true)
+    return result.data
+  }
+
+  const { glb, document, binary } = animatedModelFixture()
+  const sourcePath = join(smokeDir, 'walker.glb')
+  const gltfPath = join(smokeDir, 'sidecar.gltf')
+  writeFileSync(sourcePath, glb)
+  writeFileSync(join(smokeDir, 'sidecar.bin'), binary)
+  writeFileSync(gltfPath, JSON.stringify({ ...document, buffers: [{ byteLength: binary.length, uri: 'sidecar.bin' }] }))
+  type Model = { entityId: string; animationClips: string[] }
+  const { entityId, animationClips } = await control<Model>('import_model', { sourcePath, z: -2, animationOffset: 0.5, animationSpeed: 0.5 })
+  expect(animationClips).toEqual(['Stride', 'Hold'])
+  expect((await control<Model>('import_model', { sourcePath: gltfPath, x: 50 })).animationClips).toEqual(animationClips)
+  const state = await control<{ scene: { entities: { id: string; animationClips: string[]; animationOffset: number }[] } }>('get_state')
+  expect(state.scene.entities.find(entity => entity.id === entityId)).toMatchObject({ animationClips, animationOffset: 0.5 })
+  await control('add_actor_mark', { entityId, z: -2 })
+  await control('add_actor_mark', { entityId, x: 2, z: -2, time: 2 })
+  await control('set_time', { t: 1 })
+
+  const readPose = () => page.evaluate((id) => {
+    const w = window as unknown as { __blockout_scene: { scene: Object3D } }
+    const root = w.__blockout_scene.scene.children.find(o => o.userData.entityId === id)!
+    const hips = root.getObjectByName('Hips')!
+    const world = hips.getWorldPosition(hips.position.clone())
+    const travel = Math.hypot(world.x - root.position.x, world.z - root.position.z)
+    return { markX: root.position.x, clipX: hips.position.x, clipY: hips.position.y, travel: Number(travel.toFixed(10)) }
+  }, entityId)
+  await expect.poll(readPose).toEqual({ markX: 1, clipX: 1, clipY: 2, travel: 0 })
+  await control('set_model_animation', { entityId, animationClip: 'Hold' })
+  await expect.poll(async () => (await readPose()).clipY).toBe(0)
+  await control('set_model_animation', { entityId, animationClip: 'Stride' })
+
+  const report = await page.evaluate((id) => {
+    const w = window as unknown as {
+      __blockout_scene: { scene: Object3D }
+      __blockout: { renderRawForTest(t: number): number[] }
+    }
+    const hips = w.__blockout_scene.scene.children.find(o => o.userData.entityId === id)!.getObjectByName('Hips')!
+    const a = w.__blockout.renderRawForTest(1)
+    const exportY = hips.position.y
+    w.__blockout.renderRawForTest(0)
+    const earlierY = hips.position.y
+    const b = w.__blockout.renderRawForTest(1)
+    return { exportY, earlierY, equal: a.every((value, i) => value === b[i]) }
+  }, entityId)
+  expect(report).toEqual({ exportY: 2, earlierY: 1, equal: true })
 })
 
 test('exports a real package: video + stills + prompt + metadata', async () => {

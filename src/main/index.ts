@@ -14,6 +14,7 @@ import { registerPresetsIpc } from './presets'
 import { startControlServer } from './control'
 import { friendlyFfmpegError, resolveFfmpeg, terminateProcessTree } from './ffmpeg'
 import { readVideoEdge } from './video-edge'
+import { embedGltfSidecars } from './import-gltf'
 import { sanitizeName } from '../engine/strings'
 import { ffmpegConcatEntry, normalizeProjectRelativePath } from '../shared/portable-paths'
 import { DISTRIBUTION } from '../shared/distribution'
@@ -186,9 +187,18 @@ ipcMain.handle('project:importAsset', async (_e, folder: string, sourcePath: str
   const assetsDir = join(folder, 'assets')
   await mkdir(assetsDir, { recursive: true })
   const sourceName = sanitizeName(basename(sourcePath))
-  const name = sanitizeName(`${Date.now().toString(36)}-${sourceName}`)
+  const extension = extname(sourcePath).toLowerCase()
+  const isModel = ['.glb', '.gltf', '.fbx'].includes(extension)
+  if (isModel && !isAbsolute(sourcePath)) throw new Error('Expected an absolute model path.')
+  const name = isModel
+    ? `${sanitizeName(`${randomUUID()}-${basename(sourcePath, extname(sourcePath))}`)}${extension}`
+    : sanitizeName(`${Date.now().toString(36)}-${sourceName}`)
   const dest = join(assetsDir, name)
-  await copyFile(sourcePath, dest)
+  if (extension === '.gltf') {
+    await writeFile(dest, await embedGltfSidecars(sourcePath))
+  } else {
+    await copyFile(sourcePath, dest)
+  }
   return { relativePath: `assets/${name}`, name: sanitizeName(basename(sourcePath, extname(sourcePath))) }
 })
 

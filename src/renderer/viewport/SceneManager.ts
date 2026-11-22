@@ -13,6 +13,8 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js'
+import { ModelAnimation } from './ModelAnimation'
 import { Sky } from 'three/examples/jsm/objects/Sky.js'
 import { ViewHelper } from 'three/examples/jsm/helpers/ViewHelper.js'
 import { DropInViewer, SceneFormat } from '@mkkellogg/gaussian-splats-3d'
@@ -53,7 +55,9 @@ interface EntityVisual {
   built: BuiltAsset
   root: THREE.Group
   label?: THREE.Sprite
-  customLoaded?: boolean
+  modelFolder?: string | null
+  modelLoad?: Promise<void>
+  animation?: ModelAnimation
 }
 
 export type RenderPass = 'clean' | 'depth' | 'normal'
@@ -282,7 +286,8 @@ export class SceneManager {
         if (
           state.doc !== prev.doc ||
           state.sceneId !== prev.sceneId ||
-          state.shotId !== prev.shotId
+          state.shotId !== prev.shotId ||
+          state.projectFolder !== prev.projectFolder
         ) {
           this.syncFromStore()
         }
@@ -326,6 +331,8 @@ export class SceneManager {
 
   dispose(): void {
     this.disposed = true
+    for (const visual of this.visuals.values()) this.removeEntityVisual(visual)
+    this.visuals.clear()
     for (const id of [...this.scanVisuals.keys()]) this.removeScanVisual(id)
     cancelAnimationFrame(this.raf)
     this.unsubscribers.forEach((u) => u())
@@ -386,7 +393,9 @@ export class SceneManager {
     }
     for (const entity of wanted.values()) {
       const existing = this.visuals.get(entity.id)
-      if (!existing || existing.entity.assetId !== entity.assetId || existing.entity.params !== entity.params) {
+      if (!existing || existing.entity.assetId !== entity.assetId || existing.entity.params !== entity.params ||
+        existing.entity.sourceFile !== entity.sourceFile ||
+        (entity.sourceFile && existing.modelFolder !== s.projectFolder)) {
         if (existing) this.removeEntityVisual(existing)
         this.addEntityVisual(entity)
       } else {
@@ -528,8 +537,14 @@ export class SceneManager {
 
   /** Remove a visual and free its GPU resources (long sessions must not leak). */
   private removeEntityVisual(visual: EntityVisual): void {
+    visual.animation?.dispose()
     this.scene.remove(visual.root)
-    visual.root.traverse((o) => {
+    this.disposeEntityObject(visual.root)
+  }
+
+  private disposeEntityObject(root: THREE.Object3D): void {
+    root.traverse((o) => {
+      if (o instanceof THREE.SkinnedMesh) o.skeleton.dispose()
       if (o instanceof THREE.Mesh || o instanceof THREE.Line) {
         o.geometry.dispose()
         const mats = Array.isArray(o.material) ? o.material : [o.material]
@@ -553,31 +568,86 @@ export class SceneManager {
     this.applyEntityBase(visual)
     this.syncLabel(visual)
     if (entity.assetId.startsWith('custom.') && entity.sourceFile) {
-      void this.loadCustomModel(visual)
+      visual.modelFolder = this.currentState().projectFolder
+      visual.modelLoad = this.loadCustomModel(visual)
     }
   }
 
+  async waitForModels(): Promise<void> {
+    await Promise.all([...this.visuals.values()].map(visual => visual.modelLoad))
+  }
+
+  async modelClips(entityId: string): Promise<string[]> {
+    const visual = this.visuals.get(entityId)
+    await visual?.modelLoad
+    return this.visuals.get(entityId)?.animation?.names() ?? []
+  }
+
   private async loadCustomModel(visual: EntityVisual): Promise<void> {
-    const folder = this.currentState().projectFolder
-    const rel = visual.entity.sourceFile
+    const { modelFolder: folder, entity: { id, sourceFile: rel } } = visual
     if (!folder || !rel) return
     try {
       const buf = await window.blockout.readProjectFile(folder, rel)
-      const loader = new GLTFLoader()
-      loader.parse(buf, '', (gltf) => {
-        if (this.disposed || !this.visuals.has(visual.entity.id)) return
-        visual.root.remove(visual.built.group)
-        gltf.scene.traverse((o) => {
-          if (o instanceof THREE.Mesh) {
-            o.castShadow = true
-            o.receiveShadow = true
-          }
-        })
-        visual.root.add(gltf.scene)
-        visual.customLoaded = true
+      const manager = new THREE.LoadingManager().setURLModifier((url) => {
+        if (/^(blob|data):/i.test(url)) return url
+        throw new Error('Model resources must be embedded or imported with the glTF file.')
       })
+      let model: THREE.Object3D
+      let clips: THREE.AnimationClip[]
+      if (/\.fbx$/i.test(rel)) {
+        let loadingTextures = false
+        let textureError = false
+        const textures = new Promise<void>((resolve) => {
+          manager.onStart = () => { loadingTextures = true }
+          manager.onLoad = resolve
+          manager.onError = () => { textureError = true }
+        })
+        model = new FBXLoader(manager).parse(buf, '')
+        clips = model.animations
+        if (loadingTextures) await textures
+        if (textureError) {
+          this.disposeEntityObject(model)
+          throw new Error('Could not load an embedded FBX texture.')
+        }
+      } else {
+        const gltf = await new GLTFLoader(manager).parseAsync(buf, '')
+        model = gltf.scene
+        clips = gltf.animations
+      }
+      if (this.disposed || this.visuals.get(id) !== visual) {
+        this.disposeEntityObject(model)
+        return
+      }
+      visual.root.remove(visual.built.group)
+      this.disposeEntityObject(visual.built.group)
+      model.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.castShadow = true
+          o.receiveShadow = true
+        }
+        // Three caches the skinned sphere on first render. A later pose can
+        // extend past it, so culling would otherwise depend on seek order.
+        if (clips.length && o instanceof THREE.SkinnedMesh) o.frustumCulled = false
+      })
+      const stage = new THREE.Group()
+      stage.add(model)
+      visual.root.add(stage)
+      if (clips.length > 0) {
+        const used = new Set<string>()
+        clips.forEach((clip, i) => {
+          const name = clip.name || `Clip ${i + 1}`
+          let unique = name
+          for (let n = 2; used.has(unique); n++) unique = `${name} (${n})`
+          used.add(unique)
+          if (clip.name !== unique) clip.name = unique
+        })
+        visual.animation = new ModelAnimation(stage, model, clips)
+        visual.animation.seek(visual.entity, this.currentState().time, this.entityHasTrack(id))
+      }
     } catch (e) {
-      useStore.getState().toast(`Could not load model: ${String(e)}`, 'error')
+      if (!this.disposed && this.visuals.get(id) === visual) {
+        useStore.getState().toast(`Could not load model: ${String(e)}`, 'error')
+      }
     }
   }
 
@@ -2062,6 +2132,7 @@ export class SceneManager {
     for (const es of state.entities) {
       const visual = this.visuals.get(es.entityId)
       if (!visual) continue
+      visual.animation?.seek(visual.entity, t, this.entityHasTrack(es.entityId))
       // An active gizmo drag owns this object's transform — re-applying the
       // evaluator pose every frame would freeze the drag in place. Same for
       // every member of a live group drag and a puppeteered recording target.
@@ -2398,7 +2469,8 @@ export class SceneManager {
     let maxD = 0
     const box = new THREE.Box3()
     for (const v of this.visuals.values()) {
-      box.setFromObject(v.root)
+      if (v.animation) v.root.updateMatrixWorld(true)
+      box.setFromObject(v.root, !!v.animation)
       if (box.isEmpty()) continue
       minD = Math.min(minD, Math.max(0.1, box.distanceToPoint(camPos)))
       const center = box.getCenter(new THREE.Vector3())
@@ -2530,9 +2602,13 @@ export class SceneManager {
 
   /** Top-down blocking diagram camera + overlay paths forced visible. */
   renderTopDown(exportRenderer: THREE.WebGLRenderer, width: number, height: number): void {
+    this.applyTime(0)
     // Fit an ortho camera around everything interesting.
     const box = new THREE.Box3()
-    for (const v of this.visuals.values()) box.expandByObject(v.root)
+    for (const v of this.visuals.values()) {
+      if (v.animation) v.root.updateMatrixWorld(true)
+      box.expandByObject(v.root, !!v.animation)
+    }
     for (const m of this.markObjects) box.expandByObject(m)
     if (box.isEmpty()) box.set(new THREE.Vector3(-5, 0, -5), new THREE.Vector3(5, 2, 5))
     const center = box.getCenter(new THREE.Vector3())
@@ -2543,7 +2619,6 @@ export class SceneManager {
     cam.up.set(0, 0, -1)
     cam.lookAt(center.x, 0, center.z)
 
-    this.applyTime(0)
     const overlayWas = this.overlay.visible
     const camBodyWas = this.cameraBody.visible
     const scansWas = this.scansGroup.visible

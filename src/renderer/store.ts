@@ -140,7 +140,7 @@ interface BlockoutState {
   shot(): Shot | null
 
   /* --- high-level operations --- */
-  addEntity(assetId: string, position: V3): string
+  addEntity(assetId: string, position: V3, model?: Pick<Entity, 'name' | 'sourceFile' | 'animationClip' | 'animationOffset' | 'animationSpeed'>): string
   addSceneAfter(): void
   addShotToScene(sceneId: string, options?: { name?: string; mode?: 'shared' | 'continuation' }): string | null
   dropActorMark(entityId: string, position: V3): void
@@ -496,16 +496,17 @@ export const useStore = create<BlockoutState>((set, get) => ({
     )
   },
 
-  addEntity(assetId, position) {
+  addEntity(assetId, position, model) {
     const spec = assetSpec(assetId)
     const sceneId = get().sceneId
-    const entity = createEntity(assetId, spec.name, position)
+    const name = model?.name ?? spec.name
+    const entity = Object.assign(createEntity(assetId, name, position), model)
     get().mutate('add entity', (doc) => {
       const scene = doc.scenes.find((s) => s.id === sceneId)
       if (!scene) return
       // Number duplicates: "Man 2", "Man 3"…
       const count = scene.entities.filter((e) => e.assetId === assetId).length
-      if (count > 0) entity.name = `${spec.name} ${count + 1}`
+      if (count > 0) entity.name = `${name} ${count + 1}`
       scene.entities.push(entity)
     })
     set({ selection: { kind: 'entity', entityId: entity.id } })

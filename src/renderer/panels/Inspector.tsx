@@ -11,7 +11,7 @@ import { ContinuityInspector } from './ContinuityInspector'
 import { ReelInspector } from './ReelInspector'
 import { useStore } from '../store'
 import { emit } from '../bus'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { SENSORS, LENS_SET } from '@engine/camera'
 import { GAITS } from '@engine/gaits'
 import { RIGS } from '@engine/rigs'
@@ -571,6 +571,55 @@ function ShotSection({ scene, shot }: { scene: Scene; shot: Shot }): JSX.Element
 
 /* =========================== B) Entity ============================= */
 
+function ImportedAnimation({
+  entity,
+  editEntity
+}: {
+  entity: Entity
+  editEntity: (label: string, change: (entity: Entity) => void) => void
+}): JSX.Element | null {
+  const [clips, setClips] = useState<string[]>([])
+  useEffect(() => {
+    let cancelled = false
+    void getSceneManager()?.modelClips(entity.id).then(names => {
+      if (!cancelled) setClips(names)
+    })
+    return () => { cancelled = true }
+  }, [entity.id, entity.sourceFile])
+  if (clips.length === 0) return null
+
+  return (
+    <div className="panel-section">
+      <div className="panel-title">Model animation</div>
+      <label className="field">
+        Clip
+        <select value={clips.includes(entity.animationClip ?? '') ? entity.animationClip : ''}
+          onChange={(event) => {
+            const value = event.target.value
+            editEntity('model clip', (model) => { model.animationClip = value || undefined })
+          }}>
+          <option value="">First clip ({clips[0]})</option>
+          {clips.map(name => <option key={name} value={name}>{name}</option>)}
+        </select>
+      </label>
+      <label className="field">
+        Offset (s)
+        <input type="number" step={0.1} value={entity.animationOffset ?? 0} onChange={(event) => {
+          const value = event.target.valueAsNumber
+          if (Number.isFinite(value)) editEntity('model offset', (model) => { model.animationOffset = value })
+        }} />
+      </label>
+      <label className="field">
+        Speed
+        <input type="number" min={0} step={0.1} value={entity.animationSpeed ?? 1} onChange={(event) => {
+          const value = event.target.valueAsNumber
+          if (Number.isFinite(value) && value >= 0) editEntity('model speed', (model) => { model.animationSpeed = value })
+        }} />
+      </label>
+    </div>
+  )
+}
+
 function EntityInspector({
   scene,
   shot,
@@ -787,6 +836,10 @@ function EntityInspector({
           ))}
         </div>
       </div>
+
+      {entity.sourceFile && (
+        <ImportedAnimation key={entity.id} entity={entity} editEntity={editEntity} />
+      )}
 
       {mode === 'shoot' && (
         <div className="panel-section">

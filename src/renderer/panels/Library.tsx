@@ -17,6 +17,7 @@ import {
   type RoutineSpec
 } from '@engine/choreography'
 import { useStore } from '../store'
+import { importModel } from '../model-import'
 import { populateFromReference } from '../ai/populate'
 
 interface PresetInfo {
@@ -661,9 +662,6 @@ export function Library(): JSX.Element {
   const [collapsed, setCollapsed] = useState<Partial<Record<EntityCategory, boolean>>>({})
   const placingAssetId = useStore((s) => s.placingAssetId)
   const setPlacingAsset = useStore((s) => s.setPlacingAsset)
-  const addEntity = useStore((s) => s.addEntity)
-  const mutate = useStore((s) => s.mutate)
-  const projectFolder = useStore((s) => s.projectFolder)
   const importScan = useStore((s) => s.importScan)
   const toast = useStore((s) => s.toast)
 
@@ -700,26 +698,11 @@ export function Library(): JSX.Element {
 
   const onImport = async (): Promise<void> => {
     const path = await window.blockout.pickFile([
-      { name: '3D Models', extensions: ['glb', 'gltf', 'obj'] }
+      { name: '3D Models', extensions: ['glb', 'gltf', 'fbx'] }
     ])
     if (!path) return
-    if (!projectFolder) {
-      toast('Open or save a project before importing models.', 'error')
-      return
-    }
     try {
-      const result = await window.blockout.importAsset(projectFolder, path)
-      const entityId = addEntity(`custom.${result.name}`, { x: 0, y: 0, z: 0 })
-      mutate('import model', (doc) => {
-        for (const scene of doc.scenes) {
-          const entity = scene.entities.find((e) => e.id === entityId)
-          if (entity) {
-            entity.sourceFile = result.relativePath
-            break
-          }
-        }
-      })
-      toast(`Imported ${result.name}`, 'success')
+      await importModel(path, { x: 0, y: 0, z: 0 })
     } catch (e) {
       toast(`Import failed: ${(e as Error).message}`, 'error')
     }

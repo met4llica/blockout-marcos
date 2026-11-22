@@ -16,6 +16,7 @@ import { ShotEvaluator } from '@engine/evaluate'
 import { GAITS } from '@engine/gaits'
 import { emptyReel } from '@engine/reel'
 import { getSceneManager } from '../export/scene-access'
+import { importModel, type ModelAnimationSettings } from '../model-import'
 import type { ActorMark, AspectId, CameraMark, ContinuityCard, ContinuityRole, GaitId, LightingPresetId, MarkBase, ReelLayer, Scene, Shot, TimedReelText } from '@engine/types'
 import type { ChoreoKind, FormationId, RoutineSpec } from '@engine/choreography'
 import type { FramingKind } from '../bus'
@@ -69,6 +70,14 @@ function textParam(params: Params, key: string): string | undefined {
   const value = str(params, key)
   if (value === undefined && params[key] !== undefined) throw new Error(`${key} must be a string.`)
   return value
+}
+
+function modelAnimationParams(params: Params): ModelAnimationSettings {
+  const animationClip = textParam(params, 'animationClip')
+  const animationOffset = numberParam(params, 'animationOffset')
+  const animationSpeed = numberParam(params, 'animationSpeed')
+  if (animationSpeed !== undefined && animationSpeed < 0) throw new Error('animationSpeed must be nonnegative.')
+  return { animationClip, animationOffset, animationSpeed }
 }
 
 function markTime(params: Params, shot: Shot): number {
@@ -164,6 +173,7 @@ const markActions = ['update_actor_mark', 'delete_actor_mark', 'update_camera_ma
 const layerActions = ['import_continuity_reference', 'assign_continuity', 'set_reel', 'import_variant', 'select_variant', 'set_splice_notes']
 const editActions = new Set([
   'select_shot', 'reorder_shots', 'new_shot', 'set_shot', 'add_entity', 'move_entity', 'delete_entity',
+  'import_model', 'set_model_animation',
   'add_actor_mark', 'add_camera_mark', 'clear_camera_marks', 'apply_framing', 'apply_camera_move',
   'set_track_subject', 'apply_action_preset', 'spawn_sequence', 'spawn_choreography', 'choreograph_entities',
   'import_scan', 'set_scan_transform', 'remove_scan', 'snap_to_ground', 'set_time', 'play', 'stop', 'set_reference',
@@ -175,7 +185,7 @@ const shotActions = new Set([
   'set_time', 'play', 'set_reference', 'screenshot', ...markActions, ...layerActions
 ])
 
-function summary(): unknown {
+async function summary(): Promise<unknown> {
   const s = useStore.getState()
   const scene = s.scene()
   const shot = s.shot()
@@ -193,7 +203,7 @@ function summary(): unknown {
           lighting: (shot?.environment ?? scene.environment).lighting,
           continuity: scene.continuity ?? [],
           reel: scene.reel,
-          entities: scene.entities.map((e) => ({
+          entities: await Promise.all(scene.entities.map(async (e) => ({
             id: e.id,
             name: e.name,
             assetId: e.assetId,
@@ -202,9 +212,15 @@ function summary(): unknown {
             z: e.transform.position.z,
             rotationDeg: toDeg(e.transform.rotationY),
             label: e.label?.text,
+            ...(e.sourceFile && {
+              animationClip: e.animationClip,
+              animationOffset: e.animationOffset,
+              animationSpeed: e.animationSpeed,
+              animationClips: (await getSceneManager()?.modelClips(e.id)) ?? []
+            }),
             attachedTo: e.attachedTo,
             markCount: take?.tracks.find((t) => t.entityId === e.id)?.marks.length ?? 0
-          })),
+          }))),
           scans: (scene.scans ?? []).map((sc) => ({
             id: sc.id,
             name: sc.name,
@@ -397,6 +413,36 @@ async function execute(action: string, params: Params): Promise<unknown> {
         })
       }
       return { entityId, name: assetSpec(assetId)?.name }
+    }
+
+    case 'import_model': {
+      requireDoc()
+      const sourcePath = textParam(params, 'sourcePath')
+      if (!sourcePath) throw new Error('sourcePath is required.')
+      const entityId = await importModel(sourcePath, {
+        x: numberParam(params, 'x') ?? 0,
+        y: 0,
+        z: numberParam(params, 'z') ?? 0
+      }, modelAnimationParams(params))
+      return { entityId, animationClips: (await getSceneManager()?.modelClips(entityId)) ?? [] }
+    }
+
+    case 'set_model_animation': {
+      requireDoc()
+      const entityId = textParam(params, 'entityId')
+      const scene = s.scene()
+      if (!scene?.entities.some(e => e.id === entityId && e.sourceFile)) {
+        throw new Error('entityId must identify an imported model in the current scene.')
+      }
+      const settings = modelAnimationParams(params)
+      s.mutate('agent: model animation', (doc) => {
+        const entity = doc.scenes.find(item => item.id === scene.id)?.entities.find(e => e.id === entityId)
+        if (!entity) return
+        if (settings.animationClip !== undefined) entity.animationClip = settings.animationClip
+        if (settings.animationOffset !== undefined) entity.animationOffset = settings.animationOffset
+        if (settings.animationSpeed !== undefined) entity.animationSpeed = settings.animationSpeed
+      })
+      return { entityId }
     }
 
     case 'move_entity': {

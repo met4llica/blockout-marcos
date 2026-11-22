@@ -90,6 +90,11 @@ export interface Entity {
   params?: Record<string, number | string>
   /** For custom imports: path relative to project assets/ dir. */
   sourceFile?: string
+  /** Imported model clip. Omit to play the first clip in the file. */
+  animationClip?: string
+  /** Starting phase in clip seconds and playback rate (zero freezes). */
+  animationOffset?: number
+  animationSpeed?: number
   /**
    * Marriage: when set, this entity rides the named entity — it follows the
    * parent's motion (blocking marks, gizmo drags) at a fixed local offset.
