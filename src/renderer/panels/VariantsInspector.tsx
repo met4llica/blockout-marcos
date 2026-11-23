@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom'
 import { useEffect, useState } from 'react'
 import { useStore } from '../store'
 import { newId } from '@engine/ids'
-import { activeVariant, splicePair } from '@engine/reel'
+import { activeVariant, findShotOrDraft, splicePair } from '@engine/reel'
 import { renderStillPngForTest } from '../export/exporter'
 import type { Scene, Shot } from '@engine/types'
 function VariantEdge({shot,edge}: {shot:Shot;edge:'first'|'last'}): JSX.Element {
@@ -17,7 +17,7 @@ function VariantEdge({shot,edge}: {shot:Shot;edge:'first'|'last'}): JSX.Element 
 export function VariantsInspector({scene,shot}: {scene:Scene;shot:Shot}): JSX.Element {
  const [error,setError]=useState(''),[sketch,setSketch]=useState<string[]>([]),[reviewed,setReviewed]=useState(''),[busy,setBusy]=useState(false),[open,setOpen]=useState(false)
  useEffect(()=>()=>{sketch.forEach(url=>URL.revokeObjectURL(url))},[sketch])
- const change=(id:string,fn:(sh:Shot)=>void):void=>useStore.getState().mutate('Variantes y empalmes',doc=>fn(doc.scenes.find(s=>s.id===scene.id)!.shots.find(s=>s.id===id)!))
+ const change=(id:string,fn:(sh:Shot)=>void):void=>useStore.getState().mutate('Variantes y empalmes',doc=>{const sh=findShotOrDraft(doc.scenes.find(s=>s.id===scene.id),id);if(sh)fn(sh)})
  const pair=splicePair(scene,shot)
  const importClip=async():Promise<void>=>{try{
   const folder=useStore.getState().projectFolder;if(!folder)throw new Error('Guardá el proyecto primero')

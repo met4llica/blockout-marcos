@@ -278,9 +278,6 @@ function useMutate(): (label: string, fn: (doc: ProjectDoc) => void) => void {
 function findScene(doc: ProjectDoc, sceneId: string): Scene | undefined {
   return doc.scenes.find((s) => s.id === sceneId)
 }
-function findShot(doc: ProjectDoc, sceneId: string, shotId: string): Shot | undefined {
-  return findScene(doc, sceneId)?.shots.find((s) => s.id === shotId)
-}
 /** Find a shot that may live in scene.shots OR scene.drafts (a draft is the current shot). */
 function findShotOrDraft(doc: ProjectDoc, sceneId: string, shotId: string): Shot | undefined {
   const sc = findScene(doc, sceneId)
@@ -522,7 +519,7 @@ function ShotSection({ scene, shot }: { scene: Scene; shot: Shot }): JSX.Element
             if (v === null) return
             const next = clamp(v, 0.5, 60)
             mutate('shot duration', (doc) => {
-              const sh = findShot(doc, scene.id, shot.id)
+              const sh = findShotOrDraft(doc, scene.id, shot.id)
               if (!sh) return
               // Duration only — never clamp marks: the blocking take is
               // shared across shots (coverage model) and out-of-range marks
@@ -542,7 +539,7 @@ function ShotSection({ scene, shot }: { scene: Scene; shot: Shot }): JSX.Element
               className={shot.aspect === a ? 'active' : ''}
               onClick={() =>
                 mutate('shot aspect', (doc) => {
-                  const sh = findShot(doc, scene.id, shot.id)
+                  const sh = findShotOrDraft(doc, scene.id, shot.id)
                   if (sh) sh.aspect = a
                 })
               }
@@ -559,7 +556,7 @@ function ShotSection({ scene, shot }: { scene: Scene; shot: Shot }): JSX.Element
           value={shot.notes ?? ''}
           onChange={(e) =>
             mutate('shot notes', (doc) => {
-              const sh = findShot(doc, scene.id, shot.id)
+              const sh = findShotOrDraft(doc, scene.id, shot.id)
               if (sh) sh.notes = e.target.value
             })
           }
@@ -942,7 +939,7 @@ function MotionPresetsSection({
     let added = 0
     mutate(`motion: ${preset.name}`, (doc) => {
       const sc = findScene(doc, scene.id)
-      const sh = findShot(doc, scene.id, shot.id)
+      const sh = findShotOrDraft(doc, scene.id, shot.id)
       const take = sc?.blocking.find((b) => b.id === sh?.blockingTakeId)
       if (!sc || !sh || !take) return
       let track = take.tracks.find((t) => t.entityId === entity.id)
@@ -1062,7 +1059,7 @@ function ActionPresetsSection({
     const specs = preset.generate({ start, duration: remaining })
     mutate(`action: ${preset.name}`, (doc) => {
       const sc = findScene(doc, scene.id)
-      const sh = findShot(doc, scene.id, shot.id)
+      const sh = findShotOrDraft(doc, scene.id, shot.id)
       const take = sc?.blocking.find((b) => b.id === sh?.blockingTakeId)
       if (!sc || !take) return
       let track = take.tracks.find((t) => t.entityId === entity.id)
@@ -1759,7 +1756,7 @@ function MarkInspector({
 
   const editMark = (label: string, fn: (m: CameraMark | ActorMark) => void): void => {
     mutate(label, (doc) => {
-      const sh = findShot(doc, scene.id, shot.id)
+      const sh = findShotOrDraft(doc, scene.id, shot.id)
       if (!sh) return
       let target: (CameraMark | ActorMark) | undefined
       if (isCamera) {
@@ -1987,7 +1984,7 @@ function MarkInspector({
           style={{ width: '100%' }}
           onClick={() => {
             mutate('delete mark', (doc) => {
-              const sh = findShot(doc, scene.id, shot.id)
+              const sh = findShotOrDraft(doc, scene.id, shot.id)
               if (!sh) return
               if (isCamera) {
                 sh.camera.marks = sh.camera.marks.filter((m) => m.id !== markId)

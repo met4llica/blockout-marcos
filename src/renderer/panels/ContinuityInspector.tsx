@@ -2,12 +2,13 @@ import { useState } from 'react'
 import { useStore } from '../store'
 import { newId } from '@engine/ids'
 import { subjectLabel } from '@engine/cinematography'
+import { findShotOrDraft } from '@engine/reel'
 import type { Scene, Shot, ContinuityRole } from '@engine/types'
 const roles: ContinuityRole[] = ['identity','wardrobe','location','props','lighting']
 const labels = ['Identidad','Ropa','Locación','Utilería','Luz']
 export function ContinuityInspector({scene,shot}: {scene:Scene;shot:Shot}): JSX.Element {
  const [error,setError]=useState('')
- const mutate=(fn:(sc:Scene,sh:Shot)=>void):void=>useStore.getState().mutate('Continuidad',doc=>{const sc=doc.scenes.find(s=>s.id===scene.id)!;fn(sc,sc.shots.find(s=>s.id===shot.id)!)})
+ const mutate=(fn:(sc:Scene,sh:Shot)=>void):void=>useStore.getState().mutate('Continuidad',doc=>{const sc=doc.scenes.find(s=>s.id===scene.id);const sh=findShotOrDraft(sc,shot.id);if(sc&&sh)fn(sc,sh)})
  const addImage=async(id:string):Promise<void>=>{try{
    const folder=useStore.getState().projectFolder;if(!folder)throw new Error('Guardá el proyecto primero')
    const source=await window.blockout.pickFile([{name:'Referencia',extensions:['png','jpg','jpeg','webp']}]);if(!source)return

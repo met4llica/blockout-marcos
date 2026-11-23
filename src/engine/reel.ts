@@ -80,11 +80,16 @@ export function continuityPromptLines(scene: Scene, shot: Shot): string[] {
   return lines
 }
 
+export function findShotOrDraft(scene: Scene | undefined, shotId: string | null | undefined): Shot | undefined {
+  if (!scene || !shotId) return undefined
+  return scene.shots.find(s => s.id === shotId) ?? scene.drafts?.find(s => s.id === shotId)
+}
+
 export function activeVariant(shot: Shot): NonNullable<Shot['variants']>[number] | undefined {
   return shot.variants?.find(v => v.id === shot.activeVariantId)
 }
 export function splicePair(scene: Scene, shot: Shot): [Shot,Shot] | null {
-  const i = scene.shots.findIndex(s => s.id === shot.id)
+  const i = scene.shots.findIndex(s => s.id === (shot.draftOf ?? shot.id))
   return i > 0 ? [scene.shots[i-1]!,shot] : null
 }
 

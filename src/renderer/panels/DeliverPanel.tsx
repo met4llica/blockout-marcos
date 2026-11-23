@@ -7,6 +7,7 @@
 import { useMemo, useState } from 'react'
 import { useStore } from '../store'
 import { BUILTIN_PROFILES, getProfile } from '@engine/profiles'
+import { findShotOrDraft } from '@engine/reel'
 import { generatePrompt } from '@engine/prompt'
 import {
   exportShot,
@@ -28,7 +29,7 @@ export function DeliverPanel(): JSX.Element {
   const mutate = useStore((s) => s.mutate)
 
   const scene = doc?.scenes.find((s) => s.id === sceneId)
-  const shot = scene?.shots.find((s) => s.id === shotId)
+  const shot = findShotOrDraft(scene, shotId)
 
   const [profileId, setProfileId] = useState(doc?.settings.defaultProfileId ?? 'seedance-2')
   const [passes, setPasses] = useState({ clean: true, depth: true, normal: false })

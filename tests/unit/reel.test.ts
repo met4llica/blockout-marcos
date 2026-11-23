@@ -124,3 +124,21 @@ it('describes both actual frame times, subjects, lens and lighting for still gui
  expect(prompt).toContain('Lighting: natural daylight')
  expect(prompt).toContain('empty set')
 })
+
+it('resolves active shots and drafts without crashing in findShotOrDraft and splicePair', async () => {
+  const { findShotOrDraft, splicePair } = await import('@engine/reel')
+  const doc = createProject('drafts'), scene = doc.scenes[0]!, first = scene.shots[0]!
+  const second = { ...first, id: 'shot_2', name: 'Second' }
+  const draftFirst = { ...first, id: 'draft_1', name: 'First draft', draftOf: first.id }
+  const draftSecond = { ...second, id: 'draft_2', name: 'Second draft', draftOf: second.id }
+  scene.shots.push(second)
+  scene.drafts = [draftFirst, draftSecond]
+
+  expect(findShotOrDraft(scene, first.id)).toBe(first)
+  expect(findShotOrDraft(scene, draftSecond.id)).toBe(draftSecond)
+  expect(findShotOrDraft(scene, 'missing')).toBeUndefined()
+  expect(findShotOrDraft(undefined, first.id)).toBeUndefined()
+
+  expect(splicePair(scene, draftFirst)).toBeNull()
+  expect(splicePair(scene, draftSecond)).toEqual([first, draftSecond])
+})

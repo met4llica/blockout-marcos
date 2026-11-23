@@ -1,13 +1,14 @@
 import { useState } from 'react'
 import { useStore } from '../store'
-import { emptyReel, wordsPerSecond } from '@engine/reel'
+import { emptyReel, findShotOrDraft, wordsPerSecond } from '@engine/reel'
 import type { Scene, Shot, ReelLayer } from '@engine/types'
 export function ReelInspector({scene,shot}: {scene: Scene; shot: Shot}): JSX.Element {
   const [scope,setScope] = useState<'shot'|'scene'>('shot')
   const layer = (scope === 'shot' ? shot.reel : scene.reel) ?? emptyReel()
   const change = (fn: (r: ReelLayer) => void): void => useStore.getState().mutate('Capa de reel',doc => {
-    const sc = doc.scenes.find(s => s.id === scene.id)!
-    const target = scope === 'scene' ? sc : sc.shots.find(s => s.id === shot.id)!
+    const sc = doc.scenes.find(s => s.id === scene.id)
+    const target = scope === 'scene' ? sc : findShotOrDraft(sc, shot.id)
+    if (!target) return
     target.reel ??= emptyReel(); fn(target.reel)
   })
   return <details className="panel-section reel-inspector"><summary>Capa de reel</summary>
