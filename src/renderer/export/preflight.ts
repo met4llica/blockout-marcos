@@ -1,8 +1,8 @@
 import { shotFrameTiming } from '@engine/frame-timing'
 import type { GeneratorProfile } from '@engine/profiles'
 import { generatePrompt } from '@engine/prompt'
-import { MARCOS_REFERENCE } from '@engine/prompt-marcos'
-import { continuityAssignments, imageGuidePrompt } from '@engine/reel'
+import { excludesVoiceover, MARCOS_REFERENCE } from '@engine/prompt-marcos'
+import { continuityAssignments, imageGuidePrompt, shotReelBrief } from '@engine/reel'
 import { sanitizeName } from '@engine/strings'
 import type { Scene, Shot } from '@engine/types'
 
@@ -59,6 +59,9 @@ export async function prepareShotExports(
     for (const [file, content] of [['prompt.txt', prompt], ['prompt_imagen.txt', imagePrompt]] as const) {
       const edits = new Set(content?.match(/\[EDIT\b[^\]\r\n]*\]/gi))
       for (const edit of edits) report.warnings.push(`${file}: ${edit}`)
+    }
+    if (marcos && shotReelBrief(scene, shot).voice.length > 0 && excludesVoiceover(shot.promptSettings?.exclusions)) {
+      report.warnings.push('Voiceover cues exist in locucion.srt, but shot exclusions suppress voiceover/dialogue in prompt.txt.')
     }
     return { report, cleanVideo, prompt, imagePrompt }
   }))

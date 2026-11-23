@@ -239,3 +239,23 @@ it('avoids duplicate "No no" when exclusions already begin with "no"', () => {
   expect(promptColon).toContain('No crowd or subtitles.')
   expect(promptColon).not.toMatch(/\bNo\s+no\b/i)
 })
+
+it('keeps authored voiceover when exclusions only ban crowd/background voices, and warns when dialogue is explicitly excluded', async () => {
+  const { prepareShotExports } = await import('@renderer/export/preflight')
+  const scene = createScene(1), shot = scene.shots[0]!
+  shot.reel = { hook: '', texts: [], ambience: 'Wind', music: '', voice: [{ start: 0.5, end: 2.5, text: 'Nadie nos movió de acá.' }] }
+  shot.promptSettings = { exclusions: 'no crowd voices, no background speech, no text.' }
+
+  const kept = generateMarcosPrompt(scene, shot)
+  expect(kept).toContain('Voiceover 0.5-2.5 s: Nadie nos movió de acá.')
+  const [okPrepared] = await prepareShotExports(scene, [shot], getProfile('seedance-2.5-marcos'), true, '/proj')
+  expect(okPrepared!.report.warnings.some(w => w.includes('locucion.srt'))).toBe(false)
+
+  shot.promptSettings = { exclusions: 'dialogue, music, text.' }
+  const suppressed = generateMarcosPrompt(scene, shot)
+  expect(suppressed).not.toContain('Voiceover 0.5-2.5 s')
+  const [warnPrepared] = await prepareShotExports(scene, [shot], getProfile('seedance-2.5-marcos'), true, '/proj')
+  expect(warnPrepared!.report.warnings).toContain(
+    'Voiceover cues exist in locucion.srt, but shot exclusions suppress voiceover/dialogue in prompt.txt.'
+  )
+})

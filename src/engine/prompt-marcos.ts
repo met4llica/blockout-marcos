@@ -19,6 +19,15 @@ export function normalizeExclusions(raw?: string): string {
   return cleaned || '[EDIT: unwanted people, objects, text and effects].'
 }
 
+const VOICEOVER_EXCLUSION_CLAUSE = /^(?:no\s+|any\s+|all\s+)?(?:spoken\s+)?(?:voiceover|voice-over|narration|dialogue|voice|speech)s?$/i
+
+export function excludesVoiceover(raw?: string): boolean {
+  if (!raw?.trim()) return false
+  return normalizeExclusions(raw)
+    .split(/(?:[,;.]|\b(?:and|or)\b)+/i)
+    .some(clause => VOICEOVER_EXCLUSION_CLAUSE.test(clause.trim()))
+}
+
 export function generateMarcosPrompt(scene: Scene, shot: Shot, reference: string | null = MARCOS_REFERENCE): string {
   const evaluator = new ShotEvaluator(scene, shot)
   // Rig shake remains in the endpoint framing. Beat changes follow the authored camera path.
@@ -73,7 +82,7 @@ export function generateMarcosPrompt(scene: Scene, shot: Shot, reference: string
   const exclusions = normalizeExclusions(shot.promptSettings?.exclusions)
   const sound = reel.ambience || '[EDIT: ambient sound.]'
   const music = /\bmusic\b/i.test(exclusions) ? '' : reel.music
-  const voice = /\b(dialogue|voice|speech)\b/i.test(exclusions) ? '' : reel.voice.map(c => `Voiceover ${seconds(c.start)}-${seconds(c.end)} s: ${c.text.trim()}`).join('\n')
+  const voice = excludesVoiceover(shot.promptSettings?.exclusions) ? '' : reel.voice.map(c => `Voiceover ${seconds(c.start)}-${seconds(c.end)} s: ${c.text.trim()}`).join('\n')
   lines.push('Sound', [sound, music, voice].filter(Boolean).join('\n'), `No ${exclusions}`)
   return lines.join('\n\n')
 }
