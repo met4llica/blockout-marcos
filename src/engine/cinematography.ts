@@ -11,6 +11,33 @@ export function promptSubjects(scene: Scene, shot: Shot): Entity[] {
   })
 }
 
+export const SUBJECT_LABEL_PALETTE = [
+  '#3b82f6', '#e5484d', '#46a758', '#f5a524', '#a855f7', '#14b8a6', '#f97316', '#ec4899'
+] as const
+
+export function nextSubjectLabelColor(scene: Scene): string {
+  const used = new Set(scene.entities.map(e => e.label?.color?.toLowerCase()).filter(Boolean))
+  const unused = SUBJECT_LABEL_PALETTE.find(c => !used.has(c.toLowerCase()))
+  if (unused) return unused
+  return SUBJECT_LABEL_PALETTE[scene.entities.filter(e => e.label).length % SUBJECT_LABEL_PALETTE.length]!
+}
+
+export function exportEntityTint(
+  scene: Scene | null | undefined,
+  shot: Shot | null | undefined,
+  entity: Entity,
+  showLabels: boolean
+): string | null {
+  const raw = entity.label?.color ?? null
+  if (!raw || showLabels) return raw
+  if (!scene || !shot) return null
+  const characterSubjects = promptSubjects(scene, shot).filter(
+    e => !e.excludeFromExport && (assetSpec(e.assetId).category === 'people' || Boolean(e.sourceFile))
+  )
+  if (characterSubjects.length < 2) return null
+  return characterSubjects.some(e => e.id === entity.id) ? raw : null
+}
+
 export function subjectLabel(scene: Scene, entity: Entity): string {
   const label = entity.label?.text || entity.name
   const peers = scene.entities.filter(e => (e.label?.text || e.name) === label)

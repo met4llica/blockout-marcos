@@ -28,6 +28,7 @@ import {
   verticalFov
 } from '@engine/camera'
 import { entityHeight } from '@engine/assets'
+import { exportEntityTint } from '@engine/cinematography'
 import { headingOf } from '@engine/path'
 import { CAMERA_MOVE_PRESETS } from '@engine/camera-moves'
 import { continuationCameraSpecs } from '@engine/shot-continuation'
@@ -2533,10 +2534,19 @@ export class SceneManager {
     const gizmoWas = gizmo.visible
     gizmo.visible = false
     const labelStates: [THREE.Sprite, boolean][] = []
+    const labelTintRestores: [EntityVisual, string | null][] = []
     for (const v of this.visuals.values()) {
       if (v.label) {
         labelStates.push([v.label, v.label.visible])
         v.label.visible = opts.showLabels && pass === 'clean'
+      }
+      if (!opts.showLabels) {
+        const currentTint = v.entity.label?.color ?? null
+        const exportTint = exportEntityTint(this.docScene, this.shot, v.entity, false)
+        if (exportTint !== currentTint) {
+          labelTintRestores.push([v, currentTint])
+          v.built.setTint(exportTint)
+        }
       }
     }
     // Selection emissive tint must never reach exported pixels — neutralize it
@@ -2596,6 +2606,7 @@ export class SceneManager {
     this.overlay.visible = overlayWas
     this.selectionBox.visible = selectionWas
     gizmo.visible = gizmoWas
+    for (const [v, was] of labelTintRestores) v.built.setTint(was)
     for (const [sprite, was] of labelStates) sprite.visible = was
     for (const [root, was] of excludedStates) root.visible = was
   }

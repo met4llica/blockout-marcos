@@ -9,6 +9,7 @@
 
 import { currentProjectJson, useStore } from '../store'
 import { ASSET_CATALOG, assetSpec } from '@engine/assets'
+import { nextSubjectLabelColor } from '@engine/cinematography'
 import { createActorMark, createCameraMark, createProject, serializeProject } from '@engine/schema'
 import { newId } from '@engine/ids'
 import { getProfile } from '@engine/profiles'
@@ -409,7 +410,7 @@ async function execute(action: string, params: Params): Promise<unknown> {
             const e = scene.entities.find((en) => en.id === entityId)
             if (!e) continue
             if (rotationDeg !== undefined) e.transform.rotationY = toRad(rotationDeg)
-            if (label) e.label = { text: label, color: e.label?.color ?? '#3b82f6' }
+            if (label) e.label = { text: label, color: e.label?.color ?? nextSubjectLabelColor(scene) }
           }
         })
       }
