@@ -14,6 +14,11 @@ function seconds(time: number): string {
   return Math.abs(time - Math.round(time * 10) / 10) < 1e-6 ? time.toFixed(1) : time.toFixed(3)
 }
 
+export function normalizeExclusions(raw?: string): string {
+  const cleaned = raw?.trim().replace(/^(?:no[\s,:;]+)+/i, '').trim()
+  return cleaned || '[EDIT: unwanted people, objects, text and effects].'
+}
+
 export function generateMarcosPrompt(scene: Scene, shot: Shot, reference: string | null = MARCOS_REFERENCE): string {
   const evaluator = new ShotEvaluator(scene, shot)
   // Rig shake remains in the endpoint framing. Beat changes follow the authored camera path.
@@ -65,7 +70,7 @@ export function generateMarcosPrompt(scene: Scene, shot: Shot, reference: string
 
   lines.push('Physics and contact', physicsLines(beats, names, (shot.environment ?? scene.environment).fog).join('\n'))
 
-  const exclusions = shot.promptSettings?.exclusions || '[EDIT: unwanted people, objects, text and effects].'
+  const exclusions = normalizeExclusions(shot.promptSettings?.exclusions)
   const sound = reel.ambience || '[EDIT: ambient sound.]'
   const music = /\bmusic\b/i.test(exclusions) ? '' : reel.music
   const voice = /\b(dialogue|voice|speech)\b/i.test(exclusions) ? '' : reel.voice.map(c => `Voiceover ${seconds(c.start)}-${seconds(c.end)} s: ${c.text.trim()}`).join('\n')

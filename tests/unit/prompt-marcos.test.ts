@@ -225,3 +225,17 @@ it('uses the encoded duration and the last rendered camera state for both prompt
   expect(still).toContain('At 4.542 s: 9:16 frame. Wide establishing view with a 35mm lens')
   expect(video + still).not.toContain('85mm')
 })
+
+
+it('avoids duplicate "No no" when exclusions already begin with "no"', () => {
+  const scene = createScene(1), shot = scene.shots[0]!
+  shot.promptSettings = { exclusions: 'no extra people, no text.' }
+  const prompt = generateMarcosPrompt(scene, shot)
+  expect(prompt).toContain('No extra people, no text.')
+  expect(prompt).not.toMatch(/\bNo\s+no\b/i)
+
+  shot.promptSettings = { exclusions: 'No: crowd or subtitles.' }
+  const promptColon = generateMarcosPrompt(scene, shot)
+  expect(promptColon).toContain('No crowd or subtitles.')
+  expect(promptColon).not.toMatch(/\bNo\s+no\b/i)
+})
