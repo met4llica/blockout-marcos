@@ -31,7 +31,7 @@ export interface GeneratorProfile {
 
 export const BUILTIN_PROFILES: GeneratorProfile[] = [
   {
-    id: 'seedance-2.5-marcos', name: 'Seedance 2.5 ? Marcos', vendor: 'ByteDance',
+    id: 'seedance-2.5-marcos', name: 'Seedance 2.5 — Marcos', vendor: 'ByteDance',
     kind: 'video', maxDuration: 30, recommendedDuration: 5,
     aspects: ['9:16', '16:9'], exportWidth: 1920, fps: 24,
     refModes: ['referenceVideo', 'firstFrame', 'lastFrame'],

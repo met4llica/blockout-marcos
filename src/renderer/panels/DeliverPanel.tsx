@@ -31,8 +31,13 @@ export function DeliverPanel(): JSX.Element {
   const scene = doc?.scenes.find((s) => s.id === sceneId)
   const shot = findShotOrDraft(scene, shotId)
 
-  const [profileId, setProfileId] = useState(doc?.settings.defaultProfileId ?? 'seedance-2')
-  const [passes, setPasses] = useState({ clean: true, depth: true, normal: false })
+  const defaultProfile = doc?.settings.defaultProfileId ?? 'seedance-2.5-marcos'
+  const [profileId, setProfileId] = useState(defaultProfile)
+  const [passes, setPasses] = useState(() => ({
+    clean: true,
+    depth: getProfile(defaultProfile).refModes.includes('depthVideo'),
+    normal: false
+  }))
   const [labels, setLabels] = useState<'on' | 'stillsOnly' | 'off'>('stillsOnly')
   const [resolution, setResolution] = useState<ExportResolution>('auto')
 

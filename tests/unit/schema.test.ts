@@ -135,3 +135,16 @@ describe('prompt generation', () => {
     expect(getProfile('nope').id).toBe(BUILTIN_PROFILES[0]!.id)
   })
 })
+
+  it('defaults new projects to seedance-2.5-marcos without mojibake while preserving saved defaultProfileId', () => {
+    expect(getProfile('seedance-2.5-marcos').name).toBe('Seedance 2.5 — Marcos')
+    for (const p of BUILTIN_PROFILES) {
+      expect(p.name).not.toContain('?')
+    }
+    const fresh = createProject('Fresh')
+    expect(fresh.settings.defaultProfileId).toBe('seedance-2.5-marcos')
+
+    const legacy = JSON.parse(serializeProject(fresh)) as Record<string, unknown>
+    legacy.settings = { defaultProfileId: 'seedance-2' }
+    expect(parseProject(JSON.stringify(legacy)).doc?.settings.defaultProfileId).toBe('seedance-2')
+  })
