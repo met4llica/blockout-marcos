@@ -585,7 +585,7 @@ async function execute(action: string, params: Params): Promise<unknown> {
         s.mutate(`agent: ${action}`, (doc) => {
           const target = shotOrDraft(doc.scenes.find(item => item.id === scene.id), shot.id)!
           target.camera.marks = target.camera.marks.flatMap(item => item.id === markId ? (updated ? [updated] : []) : [item])
-          delete target.camera.movePresetId
+          if (deleting && target.camera.marks.length < 2) delete target.camera.movePresetId
         })
       }
       return { markId, deleted: deleting }

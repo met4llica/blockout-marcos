@@ -104,12 +104,14 @@ function sameActorActions(a: Beat, b: Beat): boolean {
   })
 }
 
-function mergeShortPresetBeats(beats: Beat[]): Beat[] {
+function mergeShortBeats(beats: Beat[], authoredTimes: ReadonlySet<number>, hasPreset: boolean): Beat[] {
   const duration = (beat: Beat): number => beat.end - beat.start
   for (let index = 0; index < beats.length;) {
     const beat = beats[index]!
+    const explicitSpan = !hasPreset && authoredTimes.has(beat.start) && authoredTimes.has(beat.end)
+    const minDuration = explicitSpan ? 0.35 : 0.5
     const neighbors = [index - 1, index + 1].filter(i => beats[i] && sameActorActions(beat, beats[i]!))
-    if (duration(beat) >= 0.5 || !neighbors.length) {
+    if (duration(beat) >= minDuration || !neighbors.length) {
       index++
       continue
     }
@@ -188,7 +190,7 @@ export function promptBeats(
     previous = beat
     a = b
   }
-  return shot.camera.movePresetId ? mergeShortPresetBeats(beats) : beats
+  return mergeShortBeats(beats, new Set([...authored, duration]), Boolean(shot.camera.movePresetId))
 }
 
 const TRAVEL_VERBS: Partial<Record<EntityState['gait'], string>> = {

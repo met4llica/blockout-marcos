@@ -270,3 +270,31 @@ it('computes MCP screenshot dimensions in the real shot aspect and 480p preview 
   expect(screenshotDims(profile, '16:9')).toEqual({ width: 1280, height: 720 })
   expect(screenshotDims(profile, '16:9', { preview480p: true })).toEqual({ width: 854, height: 480 })
 })
+
+it('merges sub-350ms micro-beats on manual tracking cameras without movePresetId', () => {
+  const scene = createScene(1), shot = scene.shots[0]!
+  shot.duration = 5
+  const actor = createEntity('person.man', 'Actor', { x: 0, y: 0, z: -6 })
+  actor.label = { text: 'MARCOS', color: '#3b82f6' }
+  actor.transform.rotationY = Math.PI
+  scene.entities.push(actor)
+  const m0 = createActorMark({ x: 0, y: 0, z: -6 }, 0, 'walk')
+  const m1 = createActorMark({ x: 0, y: 0, z: -1.5 }, 3.9, 'stand')
+  m0.easeOut = 0.25
+  m1.easeIn = 0.45
+  scene.blocking[0]!.tracks.push({ entityId: actor.id, marks: [m0, m1] })
+  // Manual lead camera without movePresetId whose easeIn differs from the actor's,
+  // briefly crossing paceRatio > 2.85 in the last ~80ms before stopping.
+  const c0 = createCameraMark({ x: 0, y: 1.5, z: -3 }, 0, 0, -0.05, 35)
+  const c1 = createCameraMark({ x: 0, y: 1.5, z: 1.5 }, 3.9, 0, -0.05, 35)
+  c0.easeOut = 0.1
+  c1.easeIn = 0.05
+  shot.camera.marks = [c0, c1]
+
+  const headings = generateMarcosPrompt(scene, shot).match(/^([0-9.]+)-([0-9.]+) s \| .+$/gm) ?? []
+  expect(headings.length).toBe(2)
+  for (const h of headings) {
+    const [, a, b] = h.match(/^([0-9.]+)-([0-9.]+) s/)!
+    expect(Number(b) - Number(a)).toBeGreaterThanOrEqual(0.35)
+  }
+})
