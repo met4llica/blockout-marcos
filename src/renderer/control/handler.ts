@@ -11,7 +11,8 @@ import { currentProjectJson, useStore } from '../store'
 import { ASSET_CATALOG, assetSpec } from '@engine/assets'
 import { createActorMark, createCameraMark, createProject, serializeProject } from '@engine/schema'
 import { newId } from '@engine/ids'
-import { renderStillPngForTest } from '../export/exporter'
+import { getProfile } from '@engine/profiles'
+import { renderStillPngForTest, screenshotDims, type ExportResolution } from '../export/exporter'
 import { ShotEvaluator } from '@engine/evaluate'
 import { GAITS } from '@engine/gaits'
 import { emptyReel } from '@engine/reel'
@@ -1036,12 +1037,31 @@ async function execute(action: string, params: Params): Promise<unknown> {
 
     case 'screenshot': {
       requireDoc()
-      // Rendered through the SHOT camera at the playhead — what will export.
-      const png = await renderStillPngForTest(useStore.getState().time, 960, 540)
+      if (params.preview480p !== undefined && typeof params.preview480p !== 'boolean') {
+        throw new Error('preview480p must be a boolean.')
+      }
+      if (params.showLabels !== undefined && typeof params.showLabels !== 'boolean') {
+        throw new Error('showLabels must be a boolean.')
+      }
+      const resolution = textParam(params, 'resolution') as ExportResolution | undefined
+      if (resolution !== undefined && resolution !== 'auto' && resolution !== '720p' && resolution !== '1080p') {
+        throw new Error('resolution must be auto, 720p, or 1080p.')
+      }
+      const activeShot = s.shot()
+      const profile = getProfile(s.doc?.settings.defaultProfileId ?? 'seedance-2.5-marcos')
+      const { width, height } = activeShot
+        ? screenshotDims(profile, activeShot.aspect, {
+            resolution,
+            preview480p: bool(params, 'preview480p')
+          })
+        : { width: 960, height: 540 }
+      const showLabels = bool(params, 'showLabels') ?? false
+      // Rendered through the SHOT camera at the playhead in the shot's real aspect.
+      const png = await renderStillPngForTest(s.time, width, height, showLabels)
       let binary = ''
       const bytes = new Uint8Array(png)
       for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]!)
-      return { imageBase64: btoa(binary) }
+      return { imageBase64: btoa(binary), width, height }
     }
 
     case 'set_reference': {

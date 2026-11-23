@@ -77,6 +77,18 @@ export function exportDims(
   return { width: evenDim(height * ratio), height }
 }
 
+export function screenshotDims(
+  profile: GeneratorProfile,
+  aspect: keyof typeof ASPECT_RATIOS,
+  opts?: { resolution?: ExportResolution; preview480p?: boolean }
+): { width: number; height: number } {
+  if (opts?.preview480p) {
+    const ratio = ASPECT_RATIOS[aspect]
+    return { width: evenDim(480 * ratio), height: 480 }
+  }
+  return exportDims(profile, aspect, opts?.resolution ?? '720p')
+}
+
 
 let exportCanvas: HTMLCanvasElement | null = null
 let exportRenderer: THREE.WebGLRenderer | null = null
@@ -229,14 +241,19 @@ function buildMetadata(scene: Scene, shot: Shot, profile: GeneratorProfile): str
  * The smoke test calls this twice and asserts byte-identical output — the
  * cheap, strong check that state(t) rendering is deterministic.
  */
-export async function renderStillPngForTest(t: number, width = 320, height = 180): Promise<ArrayBuffer> {
+export async function renderStillPngForTest(
+  t: number,
+  width = 320,
+  height = 180,
+  showLabels = true
+): Promise<ArrayBuffer> {
   const manager = getSceneManager()
   if (!manager) throw new Error('no scene manager')
   await manager.waitForModels()
   const { canvas, renderer } = getExportRenderer()
   canvas.width = width
   canvas.height = height
-  manager.renderFrameAt(renderer, t, width, height, 'clean', { showLabels: true })
+  manager.renderFrameAt(renderer, t, width, height, 'clean', { showLabels })
   return canvasPng(canvas)
 }
 

@@ -259,3 +259,14 @@ it('keeps authored voiceover when exclusions only ban crowd/background voices, a
     'Voiceover cues exist in locucion.srt, but shot exclusions suppress voiceover/dialogue in prompt.txt.'
   )
 })
+
+it('computes MCP screenshot dimensions in the real shot aspect and 480p preview mode', async () => {
+  const { screenshotDims } = await import('@renderer/export/exporter')
+  const profile = getProfile('seedance-2.5-marcos')
+
+  expect(screenshotDims(profile, '9:16')).toEqual({ width: 720, height: 1280 })
+  expect(screenshotDims(profile, '9:16', { preview480p: true })).toEqual({ width: 270, height: 480 })
+  expect(screenshotDims(profile, '9:16', { resolution: '1080p' })).toEqual({ width: 1080, height: 1920 })
+  expect(screenshotDims(profile, '16:9')).toEqual({ width: 1280, height: 720 })
+  expect(screenshotDims(profile, '16:9', { preview480p: true })).toEqual({ width: 854, height: 480 })
+})

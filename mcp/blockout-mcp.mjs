@@ -500,8 +500,16 @@ const TOOLS = [
   {
     name: 'screenshot',
     description:
-      'Capture the current viewport as a PNG image and return it. Use after staging or scrubbing to see what the shot looks like.',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false }
+      'Capture the current shot camera at the playhead in the active shot aspect ratio (default 720p, labels hidden, matching reference.mp4). Set preview480p:true to check 480p Seedance legibility (270x480 in 9:16).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        resolution: { type: 'string', enum: ['auto', '720p', '1080p'], description: 'Target resolution (default 720p).' },
+        preview480p: { type: 'boolean', description: 'Render at Seedance 480p scale (270x480 in 9:16) to verify silhouette and effect legibility.' },
+        showLabels: { type: 'boolean', description: 'Include floating entity labels (default false).' }
+      },
+      additionalProperties: false
+    }
   },
   {
     name: 'list_presets',
