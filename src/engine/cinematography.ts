@@ -77,8 +77,9 @@ export function screenDescription(scene: Scene, shot: Shot, state: ShotState): s
     const elevation = Math.atan2(lensHeight - eyeHeight, Math.hypot(dx, dz))
     // Tilting to compose a full body can leave the lens at the subject's eyeline.
     const angle = lensHeight < 0.3 ? 'ground-level'
-      : elevation > 0.18 && cam.tilt < -0.18 ? 'high-angle'
-        : elevation < -0.18 && cam.tilt > 0.18 ? 'low-angle' : 'eye-level'
+      : elevation > 1.15 && cam.tilt < -1.15 ? 'overhead top-down'
+        : elevation > 0.18 && cam.tilt < -0.18 ? 'high-angle'
+          : elevation < -0.18 && cam.tilt > 0.18 ? 'low-angle' : 'eye-level'
     const facing = facingDescription(cam, e)
     const x = full ? (base.x + crown.x) / 2 : anchor.x
     const y = (Math.max(-1, bottom) + Math.min(1, top)) / 2

@@ -498,7 +498,13 @@ export class ShotEvaluator {
         const dz = subject.position.z - position.z
         const flat = Math.hypot(dx, dz)
         if (flat > 1e-4 || Math.abs(dy) > 1e-4) {
-          pan = headingOf({ x: dx, y: 0, z: dz })
+          if (flat >= 0.25) {
+            pan = headingOf({ x: dx, y: 0, z: dz })
+          } else if (flat > 0.02) {
+            const aimPan = headingOf({ x: dx, y: 0, z: dz })
+            const blended = lerpAngle(pan, aimPan, smoothstep((flat - 0.02) / 0.23))
+            pan = Math.atan2(Math.sin(blended), Math.cos(blended))
+          }
           tilt = Math.atan2(dy, Math.max(flat, 1e-4))
           if (focusDistance !== undefined) {
             focusDistance = Math.max(0.3, Math.hypot(dx, dy, dz))

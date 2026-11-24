@@ -71,3 +71,24 @@ describe('camera aim lock (track subject)', () => {
     expect(tiltLate).toBeGreaterThan(tiltEarly + 0.3) // looking well up by the end
   })
 })
+
+  it('avoids a 180-degree pan flip when an overhead tracked camera crosses near the zenith', () => {
+    const doc = createProject('Zenith')
+    const scene = doc.scenes[0]!
+    const shot = scene.shots[0]!
+    shot.duration = 2
+    shot.camera.rigIntensity = 0
+    const hero = createEntity('person.man', 'Hero', { x: 0, y: 0, z: 0 })
+    scene.entities.push(hero)
+    shot.camera.trackEntityId = hero.id
+    const c1 = createCameraMark({ x: 0, y: 20, z: 0.01 }, 0, 0, -Math.PI / 2, 35)
+    const c2 = createCameraMark({ x: 0, y: 20, z: -0.01 }, 2, 0, -Math.PI / 2, 35)
+    c1.easeIn = c1.easeOut = c2.easeIn = c2.easeOut = 0
+    shot.camera.marks = [c1, c2]
+    const ev = new ShotEvaluator(scene, shot)
+    // Across the 2 cm zenith crossing, pan stays locked to authored mark pan (0) instead of snapping to PI.
+    expect(ev.evaluate(0).camera.pan).toBeCloseTo(0, 5)
+    expect(ev.evaluate(1).camera.pan).toBeCloseTo(0, 5)
+    expect(ev.evaluate(2).camera.pan).toBeCloseTo(0, 5)
+    expect(ev.evaluate(1).camera.tilt).toBeLessThan(-1.5)
+  })

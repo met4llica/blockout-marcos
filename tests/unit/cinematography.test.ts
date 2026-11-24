@@ -61,3 +61,9 @@ describe('exportEntityTint & nextSubjectLabelColor', () => {
     expect(exportEntityTint(scene, shot, prop, false)).toBeNull()
   })
 })
+
+describe('overhead top-down camera angle', () => {
+  it('classifies steep bird-eye / zenith cameras as overhead top-down instead of high-angle', () => {
+    expect(describePortrait(22, 0.2)).toContain('overhead top-down view')
+  })
+})
