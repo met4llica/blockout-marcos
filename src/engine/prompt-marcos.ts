@@ -41,7 +41,10 @@ export function generateMarcosPrompt(scene: Scene, shot: Shot, reference: string
   const leadName = lead ? subjectLabel(scene, lead) : 'the subject'
   const preset = CAMERA_MOVE_PRESETS.find(p => p.id === shot.camera.movePresetId)
   const beats = promptBeats(scene, shot, subjects, lead, blockingEvaluator, timing.lastFrameTime, timing.duration, preset?.category === 'orbit & arc')
-  const actions = actorActions(beats, names)
+  const explicitStillness = /\b(freeze[- ]?frame|frozen|statue|motionless)\b/i.test(
+    `${shot.notes ?? ''} ${shot.promptSettings?.scene ?? ''}`
+  )
+  const actions = actorActions(beats, names, subjects, explicitStillness)
   const title = shot.notes?.trim().split('\n')[0] || `${names[0] || 'Scene'} - ${preset?.name || 'Camera study'}`
   const continuity = continuityPromptLines(scene, shot)
   const reel = shotReelBrief(scene, shot)

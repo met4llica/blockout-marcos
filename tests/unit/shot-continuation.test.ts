@@ -74,3 +74,31 @@ describe('createContinuationShot', () => {
     expect(source.environment.fog).toBe(0.1)
   })
 })
+
+  it('fades rig noise from zero over 0.35s on continuation shots so t=0 matches the cut while steadicam/handheld works', () => {
+    const project = createProject('RigCut')
+    const scene = project.scenes[0]!
+    const source = scene.shots[0]!
+    source.camera.rig = 'handheld'
+    source.camera.rigIntensity = 0.8
+    source.camera.marks = [createCameraMark({ x: 0, y: 1.6, z: 3 }, 0, 0, 0, 35)]
+    const lastFrameTime = 119 / 24
+    const expectedEnd = new ShotEvaluator(scene, source).evaluate(lastFrameTime).camera
+
+    const next = createContinuationShot(scene, source, 'T2')
+    next.camera.rig = 'steadicam'
+    next.camera.rigIntensity = 0.7
+    scene.shots.push(next)
+
+    const ev = new ShotEvaluator(scene, next)
+    // At t=0 on a continuation, rig offset is strictly zero so the cut matches expectedEnd.
+    expect(ev.evaluate(0).camera).toEqual(expectedEnd)
+    // By t=0.5s, steadicam drift is active (non-zero difference from the static mark).
+    const later = ev.evaluate(0.5).camera
+    const moved = Math.hypot(
+      later.position.x - expectedEnd.position.x,
+      later.position.y - expectedEnd.position.y,
+      later.position.z - expectedEnd.position.z
+    ) + Math.abs(later.pan - expectedEnd.pan)
+    expect(moved).toBeGreaterThan(0)
+  })

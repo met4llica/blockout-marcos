@@ -4,6 +4,7 @@
  * identically everywhere.
  */
 
+import { smoothstep } from './easing'
 import { FractalNoise1D } from './random'
 import type { RigId } from './types'
 
@@ -81,13 +82,14 @@ export class RigNoise {
     }
   }
 
-  offsetAt(t: number, intensity: number): RigOffset {
+  offsetAt(t: number, intensity: number, fadeInSeconds = 0): RigOffset {
     const s = this.spec
-    if (s.posAmp === 0 && s.rotAmp === 0) {
+    if ((s.posAmp === 0 && s.rotAmp === 0) || (fadeInSeconds > 0 && t <= 0)) {
       return { dx: 0, dy: 0, dz: 0, dpan: 0, dtilt: 0, droll: 0 }
     }
-    const p = s.posAmp * intensity
-    const r = s.rotAmp * intensity
+    const envelope = fadeInSeconds > 0 && t < fadeInSeconds ? smoothstep(t / fadeInSeconds) : 1
+    const p = s.posAmp * intensity * envelope
+    const r = s.rotAmp * intensity * envelope
     const f = s.frequency
     return {
       dx: this.channels[0]!.sample(t, f) * p,

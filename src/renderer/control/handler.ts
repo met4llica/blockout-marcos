@@ -9,6 +9,7 @@
 
 import { currentProjectJson, useStore } from '../store'
 import { ASSET_CATALOG, assetSpec } from '@engine/assets'
+import { SENSORS } from '@engine/camera'
 import { nextSubjectLabelColor } from '@engine/cinematography'
 import { createActorMark, createCameraMark, createProject, serializeProject } from '@engine/schema'
 import { newId } from '@engine/ids'
@@ -17,9 +18,10 @@ import { renderStillPngForTest, screenshotDims, type ExportResolution } from '..
 import { ShotEvaluator } from '@engine/evaluate'
 import { GAITS } from '@engine/gaits'
 import { emptyReel } from '@engine/reel'
+import { RIGS } from '@engine/rigs'
 import { getSceneManager } from '../export/scene-access'
 import { importModel, type ModelAnimationSettings } from '../model-import'
-import type { ActorMark, AspectId, CameraMark, ContinuityCard, ContinuityRole, GaitId, LightingPresetId, MarkBase, ReelLayer, Scene, Shot, TimedReelText } from '@engine/types'
+import type { ActorMark, AspectId, CameraMark, ContinuityCard, ContinuityRole, GaitId, LightingPresetId, MarkBase, ReelLayer, RigId, Scene, SensorId, Shot, TimedReelText } from '@engine/types'
 import type { ChoreoKind, FormationId, RoutineSpec } from '@engine/choreography'
 import type { FramingKind } from '../bus'
 import { cancelExportJob, exportBusy, exportStatus, listExportJobs, startExportJob } from './export-jobs'
@@ -252,6 +254,11 @@ async function summary(): Promise<unknown> {
           actorMarks: take?.tracks ?? [],
           evaluated: scene ? new ShotEvaluator(scene, shot).evaluate(s.time) : undefined,
           camera: shot.cameraName ?? 'A',
+          rig: shot.camera.rig,
+          rigIntensity: shot.camera.rigIntensity,
+          sensorId: shot.camera.sensorId,
+          trackEntityId: shot.camera.trackEntityId ?? null,
+          trackHeight: shot.camera.trackHeight ?? null,
           cameraMarks: shot.camera.marks.map((m, i) => ({
             index: i + 1,
             id: m.id,
@@ -716,11 +723,17 @@ async function execute(action: string, params: Params): Promise<unknown> {
       if (aspect !== undefined && !aspects.includes(aspect)) throw new Error(`aspect must be one of ${aspects.join(', ')}.`)
       const lighting = textParam(params, 'lighting') as LightingPresetId | undefined
       if (lighting !== undefined && !lightingPresets.includes(lighting)) throw new Error(`lighting must be one of ${lightingPresets.join(', ')}.`)
+      const rig = textParam(params, 'rig') as RigId | undefined
+      if (rig !== undefined && !Object.hasOwn(RIGS, rig)) throw new Error(`rig must be one of ${Object.keys(RIGS).join(', ')}.`)
+      const rigIntensity = numberParam(params, 'rigIntensity')
+      if (rigIntensity !== undefined && (rigIntensity < 0 || rigIntensity > 1)) throw new Error('rigIntensity must be between 0 and 1.')
+      const sensorId = textParam(params, 'sensorId') as SensorId | undefined
+      if (sensorId !== undefined && !Object.hasOwn(SENSORS, sensorId)) throw new Error(`sensorId must be one of ${Object.keys(SENSORS).join(', ')}.`)
       const prompt = Object.fromEntries(['references', 'sound', 'exclusions', 'scene'].flatMap((key) => {
         const value = textParam(params, key)
         return value === undefined ? [] : [[key, value]]
       }))
-      if ([name, duration, fps, aspect, lighting].every((value) => value === undefined) && !Object.keys(prompt).length) {
+      if ([name, duration, fps, aspect, lighting, rig, rigIntensity, sensorId].every((value) => value === undefined) && !Object.keys(prompt).length) {
         throw new Error('Supply at least one shot setting to change.')
       }
       s.mutate('agent: set shot', (doc) => {
@@ -732,6 +745,9 @@ async function execute(action: string, params: Params): Promise<unknown> {
         if (fps !== undefined) target.fps = fps
         if (aspect !== undefined) target.aspect = aspect
         if (lighting !== undefined) target.environment = { ...(target.environment ?? scene.environment), lighting }
+        if (rig !== undefined) target.camera.rig = rig
+        if (rigIntensity !== undefined) target.camera.rigIntensity = rigIntensity
+        if (sensorId !== undefined) target.camera.sensorId = sensorId
         if (Object.keys(prompt).length) target.promptSettings = { ...target.promptSettings, ...prompt }
       })
       return { shotId: shot.id }
@@ -782,7 +798,7 @@ async function execute(action: string, params: Params): Promise<unknown> {
           `Unknown presetId "${presetId}". Valid: ${CAMERA_MOVE_PRESETS.map((p) => p.id).join(', ')}`
         )
       }
-      if (!requireManager().applyCameraMove(presetId)) throw new Error('The camera move needs a subject and active shot. Continuations need the sticks rig to preserve the inherited view.')
+      if (!requireManager().applyCameraMove(presetId)) throw new Error('The camera move needs a subject and active shot.')
       return { applied: presetId }
     }
 
@@ -803,14 +819,20 @@ async function execute(action: string, params: Params): Promise<unknown> {
       if (entityId && !s.scene()?.entities.some((e) => e.id === entityId)) {
         throw new Error(`No entity "${entityId}".`)
       }
+      const trackHeight = params.trackHeight === null ? null : numberParam(params, 'trackHeight')
+      if (typeof trackHeight === 'number' && trackHeight < 0) {
+        throw new Error('trackHeight must be nonnegative.')
+      }
       s.mutate('agent: track subject', (doc) => {
         const scene = doc.scenes.find((sc) => sc.id === useStore.getState().sceneId)
         const shot = shotOrDraft(scene, useStore.getState().shotId)
         if (!shot) return
         if (entityId) shot.camera.trackEntityId = entityId
-        else delete shot.camera.trackEntityId
+        else if (params.entityId !== undefined || trackHeight === undefined) delete shot.camera.trackEntityId
+        if (trackHeight === null || (!entityId && params.entityId !== undefined)) delete shot.camera.trackHeight
+        else if (trackHeight !== undefined) shot.camera.trackHeight = trackHeight
       })
-      return { tracking: entityId ?? null }
+      return { tracking: entityId ?? useStore.getState().shot()?.camera.trackEntityId ?? null, trackHeight: useStore.getState().shot()?.camera.trackHeight ?? null }
     }
 
     case 'list_action_presets': {

@@ -298,3 +298,21 @@ it('merges sub-350ms micro-beats on manual tracking cameras without movePresetId
     expect(Number(b) - Number(a)).toBeGreaterThanOrEqual(0.35)
   }
 })
+
+it('describes standing people with natural breathing and weight shift unless explicit stillness is requested', () => {
+  const scene = createScene(1), shot = scene.shots[0]!
+  const actor = createEntity('person.man', 'Actor', { x: 0, y: 0, z: -3 })
+  actor.label = { text: 'MARCOS', color: '#3b82f6' }
+  const car = createEntity('vehicle.suv', 'Car', { x: 2, y: 0, z: -4 })
+  car.label = { text: 'SUV', color: '#e5484d' }
+  scene.entities.push(actor, car)
+  shot.camera.marks = [createCameraMark({ x: 0, y: 1.5, z: 2 }, 0, 0, 0, 35)]
+
+  const alive = generateMarcosPrompt(scene, shot)
+  expect(alive).toContain('MARCOS stands with natural breathing and subtle weight shift')
+  expect(alive).toContain('SUV holds')
+
+  shot.notes = 'Freeze-frame tableau'
+  const frozen = generateMarcosPrompt(scene, shot)
+  expect(frozen).toContain('MARCOS holds')
+})

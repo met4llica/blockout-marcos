@@ -275,7 +275,10 @@ const TOOLS = [
         scene: { type: 'string', description: 'Location and lighting text for the Scene block of the prompt (replaces the light read from the 3D scene).' },
         aspect: { type: 'string', enum: ['16:9', '9:16', '2.39:1', '4:3', '1:1'] },
         fps: { type: 'number', enum: [24, 25, 30] },
-        lighting: { type: 'string', enum: ['day', 'goldenHour', 'night', 'interiorWarm', 'interiorCool', 'club', 'middaySky', 'goldenHourSky', 'blueHourSky'], description: 'Shot-local lighting preset.' }
+        lighting: { type: 'string', enum: ['day', 'goldenHour', 'night', 'interiorWarm', 'interiorCool', 'club', 'middaySky', 'goldenHourSky', 'blueHourSky'], description: 'Shot-local lighting preset.' },
+        rig: { type: 'string', enum: ['sticks', 'dolly', 'steadicam', 'handheld', 'crane', 'drone', 'carMount'], description: 'Camera rig motion profile.' },
+        rigIntensity: { type: 'number', minimum: 0, maximum: 1, description: 'Rig drift/shake intensity (0..1).' },
+        sensorId: { type: 'string', enum: ['super16', 'super35', 'fullFrame', 'imax65'], description: 'Camera sensor format.' }
       },
       additionalProperties: false
     }
@@ -462,7 +465,8 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        entityId: { type: 'string', description: 'Entity id to track; omit to disable tracking.' }
+        entityId: { type: 'string', description: 'Entity id to track; omit to disable tracking.' },
+        trackHeight: { type: ['number', 'null'], description: 'Optional aim height above subject feet in meters; null resets to default chest height.' }
       },
       additionalProperties: false
     }

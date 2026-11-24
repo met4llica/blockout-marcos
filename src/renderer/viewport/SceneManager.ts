@@ -1830,10 +1830,6 @@ export class SceneManager {
     const subjectHeight = entityHeight(entity.assetId, entity.transform.scale, entity.params)
     const continuation = this.shot.continuationOf || this.docScene.blocking
       .find(take => take.id === this.shot!.blockingTakeId)?.tracks.some(track => track.marks.some(mark => mark.poseSample))
-    if (continuation && this.shot.camera.rig !== 'sticks') {
-      s.toast('Use the sticks rig to apply a preset from the inherited camera pose.', 'info')
-      return false
-    }
     const portraitFollow = this.shot.aspect === '9:16' && entity.assetId.startsWith('person.') &&
       (preset.id === 'lead-the-subject' || preset.id === 'follow-behind')
     const aimHeight = preset.category === 'orbit & arc'

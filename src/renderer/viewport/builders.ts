@@ -317,8 +317,15 @@ function animatePerson(j: PersonJoints, input: AnimInput): void {
   switch (input.gait) {
     case 'stand':
     case 'gesture': {
-      // Neutral with tiny breathing bob.
-      j.root.position.y = Math.sin(t * 1.5) * 0.005
+      // Natural breathing and subtle weight shift so standing characters read alive at 480p/720p.
+      const breath = Math.sin(t * 1.6)
+      const sway = Math.sin(t * 0.85)
+      j.root.position.y = breath * 0.014
+      j.torso.rotation.x = j.baseLean + breath * 0.025
+      j.torso.rotation.z = sway * 0.022
+      j.head.rotation.y = Math.sin(t * 0.65) * 0.035
+      j.shoulderL.rotation.z = 0.04 + breath * 0.015
+      j.shoulderR.rotation.z = -0.04 - breath * 0.015
       if (input.gait === 'gesture') {
         // One forearm raised, gently waving.
         j.shoulderR.rotation.x = -2.3

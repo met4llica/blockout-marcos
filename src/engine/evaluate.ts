@@ -513,7 +513,7 @@ export class ShotEvaluator {
       }
     }
 
-    const noise = this.rigNoise.offsetAt(time, cam.rigIntensity)
+    const noise = this.rigNoise.offsetAt(time, cam.rigIntensity, this.shot.continuationOf ? 0.35 : 0)
     return {
       position: {
         x: position.x + noise.dx,

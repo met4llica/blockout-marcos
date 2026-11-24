@@ -1,3 +1,4 @@
+import { assetSpec } from './assets'
 import { markDepartureTime, ShotEvaluator } from './evaluate'
 import { MOTION_PRESETS } from './motions'
 import type { ActorMark, Entity, EntityState, MarkBase, Scene, Shot, ShotState, V3 } from './types'
@@ -13,6 +14,7 @@ type CameraBeat = {
 type ActorBeat = {
   travel?: V3
   gait?: EntityState['gait']
+  idleGait?: EntityState['gait']
   turn: number
   pose: boolean
   motion?: string
@@ -47,6 +49,7 @@ function actorBeat(a: EntityState, b: EntityState, gait: EntityState['gait'], mo
   return {
     travel,
     gait: travel ? gait : undefined,
+    idleGait: !travel ? gait : undefined,
     turn: !travel && (turningInPlace || Math.abs(turn) > 0.002) ? Math.sign(turn) : 0,
     pose: [...joints].some(joint => Math.abs((b.joints?.[joint] ?? 0) - (a.joints?.[joint] ?? 0)) > 0.002),
     motion
@@ -197,7 +200,12 @@ const TRAVEL_VERBS: Partial<Record<EntityState['gait'], string>> = {
   walk: 'walks', jog: 'jogs', run: 'runs', crouch: 'crouch-walks'
 }
 
-export function actorActions(beats: Beat[], names: string[]): string[][] {
+export function actorActions(
+  beats: Beat[],
+  names: string[],
+  subjects?: readonly Entity[],
+  explicitStillness = false
+): string[][] {
   const previousTravel = new Map<number, V3>()
   return beats.map((beat, index) => beat.actors.map((actor, i) => {
     const name = names[i]!
@@ -211,6 +219,12 @@ export function actorActions(beats: Beat[], names: string[]): string[][] {
     }
     if (actor.turn) return `${name} turns in place${actor.pose ? ' and changes pose' : ''}`
     if (actor.pose) return `${name} changes pose`
-    return `${name} ${previous?.travel || previous?.turn || previous?.motion || previous?.pose ? 'pauses' : 'holds'}`
+    if (previous?.travel || previous?.turn || previous?.motion || previous?.pose) return `${name} pauses`
+    const subject = subjects?.[i]
+    const isPerson = subject ? assetSpec(subject.assetId).category === 'people' : false
+    if (isPerson && (actor.idleGait ?? 'stand') === 'stand' && !explicitStillness) {
+      return `${name} stands with natural breathing and subtle weight shift`
+    }
+    return `${name} holds`
   }))
 }
