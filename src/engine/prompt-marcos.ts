@@ -86,7 +86,7 @@ export function generateMarcosPrompt(scene: Scene, shot: Shot, reference: string
       `Start on: ${screenDescription(scene, shot, a)} ${movement}. ${ending}: ${screenDescription(scene, shot, b)}`)
   }
 
-  lines.push('Physics and contact', physicsLines(beats, names, (shot.environment ?? scene.environment).fog).join('\n'))
+  lines.push('Physics and contact', physicsLines(beats, names, (shot.environment ?? scene.environment).fog, shot.vfxCues).join('\n'))
 
   const exclusions = normalizeExclusions(shot.promptSettings?.exclusions)
   const sound = reel.ambience || '[EDIT: ambient sound.]'

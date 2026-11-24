@@ -32,8 +32,10 @@ import { exportEntityTint } from '@engine/cinematography'
 import { effectiveModelAnimationOffset } from '@engine/model-animation'
 import { headingOf } from '@engine/path'
 import { CAMERA_MOVE_PRESETS } from '@engine/camera-moves'
+import { evaluateFlashCue, evaluateSmokeCue } from '@engine/vfx'
+import { mulberry32 } from '@engine/random'
 import { continuationCameraSpecs } from '@engine/shot-continuation'
-import type { Entity, LightingPresetId, Scene as DocScene, Shot } from '@engine/types'
+import type { CameraState, Entity, LightingPresetId, Scene as DocScene, Shot } from '@engine/types'
 import { useStore, selectedEntityIds } from '../store'
 import { on } from '../bus'
 import { buildAsset, markMesh, labelSprite, type BuiltAsset } from './builders'
@@ -81,6 +83,10 @@ export class SceneManager {
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
 
   private visuals = new Map<string, EntityVisual>()
+  private vfxGroup = new THREE.Group()
+  private flashOuterGeo: THREE.ShapeGeometry | null = null
+  private flashCoreGeo: THREE.ShapeGeometry | null = null
+  private smokeShardGeos: THREE.ShapeGeometry[] = []
   private overlay = new THREE.Group() // marks, paths, camera body — hidden in exports
   /** Spike-tape mark visuals (toggled by the HUD "Marks" eye). */
   private marksGroup = new THREE.Group()
@@ -219,6 +225,7 @@ export class SceneManager {
     ground.receiveShadow = true
     ground.name = '__ground'
     this.scene.add(ground)
+    this.scene.add(this.vfxGroup)
 
     // Lights
     this.ambient = new THREE.HemisphereLight(0xbfd4e6, 0x3a3a40, 0.7)
@@ -337,6 +344,10 @@ export class SceneManager {
     for (const visual of this.visuals.values()) this.removeEntityVisual(visual)
     this.visuals.clear()
     for (const id of [...this.scanVisuals.keys()]) this.removeScanVisual(id)
+    this.clearVfxMeshes()
+    this.flashOuterGeo?.dispose()
+    this.flashCoreGeo?.dispose()
+    this.smokeShardGeos.forEach((g) => g.dispose())
     cancelAnimationFrame(this.raf)
     this.unsubscribers.forEach((u) => u())
     this.canvas.removeEventListener('pointerdown', this.onPointerDown)
@@ -2156,6 +2167,133 @@ export class SceneManager {
     )
   }
 
+  private ensureVfxGeometries(): void {
+    if (!this.flashOuterGeo) {
+      const star = new THREE.Shape()
+      const rays = 10
+      for (let i = 0; i < rays * 2; i++) {
+        const a = (i / (rays * 2)) * Math.PI * 2
+        const r = i % 2 === 0 ? (i % 4 === 0 ? 1.0 : 0.78) : 0.34
+        const x = Math.cos(a) * r, y = Math.sin(a) * r
+        if (i === 0) star.moveTo(x, y)
+        else star.lineTo(x, y)
+      }
+      star.closePath()
+      this.flashOuterGeo = new THREE.ShapeGeometry(star)
+    }
+    if (!this.flashCoreGeo) {
+      const core = new THREE.Shape()
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2
+        const r = i % 2 === 0 ? 0.52 : 0.32
+        const x = Math.cos(a) * r, y = Math.sin(a) * r
+        if (i === 0) core.moveTo(x, y)
+        else core.lineTo(x, y)
+      }
+      core.closePath()
+      this.flashCoreGeo = new THREE.ShapeGeometry(core)
+    }
+    if (this.smokeShardGeos.length === 0) {
+      // Irregular frayed polygons (never smooth circles) so Seedance never sees cotton-ball spheres.
+      for (let s = 0; s < 4; s++) {
+        const rng = mulberry32(9101 + s * 7919)
+        const shape = new THREE.Shape()
+        const verts = 13
+        for (let i = 0; i < verts; i++) {
+          const a = (i / verts) * Math.PI * 2 + (rng() - 0.5) * 0.22
+          const r = 0.28 + rng() * 0.42
+          const x = Math.cos(a) * r, y = Math.sin(a) * r
+          if (i === 0) shape.moveTo(x, y)
+          else shape.lineTo(x, y)
+        }
+        shape.closePath()
+        this.smokeShardGeos.push(new THREE.ShapeGeometry(shape))
+      }
+    }
+  }
+
+  private clearVfxMeshes(): void {
+    for (const child of [...this.vfxGroup.children]) {
+      this.vfxGroup.remove(child)
+      if (child instanceof THREE.Mesh) {
+        const mats = Array.isArray(child.material) ? child.material : [child.material]
+        mats.forEach((m) => m.dispose())
+      }
+    }
+  }
+
+  private updateVfxCues(t: number, camState: CameraState): void {
+    this.clearVfxMeshes()
+    const cues = this.shot?.vfxCues
+    if (!this.shot || !cues?.length) return
+    this.ensureVfxGeometries()
+    const aspect = ASPECT_RATIOS[this.shot.aspect]
+    const camQuat = this.shotCam.quaternion
+
+    for (const cue of cues) {
+      if (cue.kind === 'flash') {
+        const f = evaluateFlashCue(cue, t, camState.position, camState.vfov, aspect, 270)
+        if (!f) continue
+        const spin = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), f.rotationZ)
+        const outer = new THREE.Mesh(
+          this.flashOuterGeo!,
+          new THREE.MeshBasicMaterial({
+            color: f.outerColor,
+            transparent: true,
+            opacity: f.opacity,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+            toneMapped: false
+          })
+        )
+        outer.position.set(f.position.x, f.position.y, f.position.z)
+        outer.quaternion.copy(camQuat).multiply(spin)
+        outer.scale.setScalar(f.radius)
+        outer.renderOrder = 20
+
+        const core = new THREE.Mesh(
+          this.flashCoreGeo!,
+          new THREE.MeshBasicMaterial({
+            color: f.coreColor,
+            transparent: true,
+            opacity: Math.min(1, f.opacity + 0.1),
+            side: THREE.DoubleSide,
+            depthWrite: false,
+            toneMapped: false
+          })
+        )
+        core.position.set(f.position.x, f.position.y, f.position.z)
+        core.quaternion.copy(camQuat).multiply(spin)
+        core.scale.setScalar(f.radius)
+        core.renderOrder = 21
+        this.vfxGroup.add(outer, core)
+      } else if (cue.kind === 'smoke') {
+        const s = evaluateSmokeCue(cue, t)
+        if (!s) continue
+        s.puffs.forEach((p, idx) => {
+          const geo = this.smokeShardGeos[idx % this.smokeShardGeos.length]!
+          const mesh = new THREE.Mesh(
+            geo,
+            new THREE.MeshBasicMaterial({
+              color: p.color,
+              transparent: true,
+              opacity: p.opacity,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+              toneMapped: false
+            })
+          )
+          mesh.position.set(p.x, p.y, p.z)
+          const spin = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), p.rotationZ)
+          mesh.quaternion.copy(camQuat).multiply(spin)
+          mesh.scale.set(p.scaleX, p.scaleY, 1)
+          mesh.renderOrder = 18
+          this.vfxGroup.add(mesh)
+        })
+      }
+    }
+  }
+
   /* ------------------------------- playback ----------------------------- */
 
   private applyTime(t: number): void {
@@ -2277,6 +2415,7 @@ export class SceneManager {
     this.shotCam.fov = c.vfov * RAD2DEG
     this.shotCam.aspect = ASPECT_RATIOS[this.shot.aspect]
     this.shotCam.updateProjectionMatrix()
+    this.updateVfxCues(t, c)
 
     // Camera body visual follows the shot camera — unless the user is
     // dragging it (the drag commits to a camera mark on release).
@@ -2599,7 +2738,11 @@ export class SceneManager {
     // The physical sky belongs in the clean plate only — as a giant textured
     // box it would swamp the depth/normal passes (background, not geometry).
     const skyWas = this.sky.visible
-    if (pass !== 'clean') this.sky.visible = false
+    const vfxWas = this.vfxGroup.visible
+    if (pass !== 'clean') {
+      this.sky.visible = false
+      this.vfxGroup.visible = false
+    }
     const bgWas = this.scene.background
     const fogWas = this.scene.fog
     if (pass === 'depth') {
@@ -2634,6 +2777,7 @@ export class SceneManager {
     this.scene.background = bgWas
     this.scene.fog = fogWas
     this.sky.visible = skyWas
+    this.vfxGroup.visible = vfxWas
     // Restore the editor selection tint.
     this.tintedMaterials.forEach((t, i) => {
       const w = tintWas[i]

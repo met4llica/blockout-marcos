@@ -19,9 +19,10 @@ import { ShotEvaluator } from '@engine/evaluate'
 import { GAITS } from '@engine/gaits'
 import { CONTINUITY_ROLES, emptyReel } from '@engine/reel'
 import { RIGS } from '@engine/rigs'
+import { defaultVfxDuration } from '@engine/vfx'
 import { getSceneManager } from '../export/scene-access'
 import { importModel, type ModelAnimationSettings } from '../model-import'
-import type { ActorMark, AspectId, CameraMark, ContinuityCard, ContinuityRole, GaitId, LightingPresetId, MarkBase, ReelLayer, RigId, Scene, SensorId, Shot, TimedReelText } from '@engine/types'
+import type { ActorMark, AspectId, CameraMark, ContinuityCard, ContinuityRole, GaitId, LightingPresetId, MarkBase, ReelLayer, RigId, Scene, SensorId, Shot, TimedReelText, VfxCue, VfxCueKind } from '@engine/types'
 import type { ChoreoKind, FormationId, RoutineSpec } from '@engine/choreography'
 import type { FramingKind } from '../bus'
 import { cancelExportJob, exportBusy, exportStatus, listExportJobs, startExportJob } from './export-jobs'
@@ -186,18 +187,19 @@ let pendingEdits = 0
 const projectActions = new Set(['create_project', 'open_project', 'save_project'])
 const markActions = ['update_actor_mark', 'delete_actor_mark', 'update_camera_mark', 'delete_camera_mark']
 const layerActions = ['import_continuity_reference', 'assign_continuity', 'set_reel', 'import_variant', 'select_variant', 'set_splice_notes']
+const vfxActions = ['add_vfx_cue', 'clear_vfx_cues']
 const editActions = new Set([
   'select_shot', 'reorder_shots', 'new_shot', 'set_shot', 'add_entity', 'move_entity', 'delete_entity',
   'import_model', 'set_model_animation',
   'add_actor_mark', 'add_camera_mark', 'clear_camera_marks', 'apply_framing', 'apply_camera_move',
   'set_track_subject', 'apply_action_preset', 'spawn_sequence', 'spawn_choreography', 'choreograph_entities',
   'import_scan', 'set_scan_transform', 'remove_scan', 'snap_to_ground', 'set_time', 'play', 'stop', 'set_reference',
-  'save_preset', 'apply_preset', 'screenshot', 'undo', ...markActions, ...layerActions
+  'save_preset', 'apply_preset', 'screenshot', 'undo', ...markActions, ...layerActions, ...vfxActions
 ])
 const shotActions = new Set([
   'set_shot', 'add_actor_mark', 'add_camera_mark', 'clear_camera_marks', 'apply_framing', 'apply_camera_move',
   'set_track_subject', 'apply_action_preset', 'spawn_sequence', 'spawn_choreography', 'choreograph_entities',
-  'set_time', 'play', 'set_reference', 'screenshot', ...markActions, ...layerActions
+  'set_time', 'play', 'set_reference', 'screenshot', ...markActions, ...layerActions, ...vfxActions
 ])
 
 async function summary(): Promise<unknown> {
@@ -264,6 +266,7 @@ async function summary(): Promise<unknown> {
           variants: shot.variants ?? [],
           activeVariantId: shot.activeVariantId ?? null,
           spliceNotes: shot.spliceNotes,
+          vfxCues: shot.vfxCues ?? [],
           actorMarks: take?.tracks ?? [],
           evaluated: scene ? new ShotEvaluator(scene, shot).evaluate(s.time) : undefined,
           camera: shot.cameraName ?? 'A',
@@ -607,6 +610,60 @@ async function execute(action: string, params: Params): Promise<unknown> {
       requireShot()
       s.clearCameraMarks()
       return { cleared: true }
+
+    case 'add_vfx_cue': {
+      const shot = requireShot()
+      const kind = textParam(params, 'kind') as VfxCueKind | undefined
+      if (!kind || !['flash', 'smoke', 'cameraJolt'].includes(kind)) {
+        throw new Error('kind must be flash, smoke, or cameraJolt.')
+      }
+      const time = markTime(params, shot)
+      const duration = numberParam(params, 'duration') ?? defaultVfxDuration(kind)
+      if (duration <= 0 || duration > 60) throw new Error('duration must be between 0 and 60 seconds.')
+      const intensity = numberParam(params, 'intensity')
+      if (intensity !== undefined && (intensity <= 0 || intensity > 3)) {
+        throw new Error('intensity must be between 0 and 3.')
+      }
+      const seed = Math.trunc(numberParam(params, 'seed') ?? ((shot.camera.seed + Math.round(time * 1000)) >>> 0))
+      const windX = numberParam(params, 'windX')
+      const windZ = numberParam(params, 'windZ')
+      const label = textParam(params, 'label')?.trim()
+      const cue: VfxCue = {
+        id: newId('vfx'),
+        kind,
+        time,
+        duration,
+        position: {
+          x: numberParam(params, 'x') ?? 0,
+          y: numberParam(params, 'y') ?? 1.2,
+          z: numberParam(params, 'z') ?? -3
+        },
+        ...(intensity !== undefined ? { intensity } : {}),
+        seed,
+        ...(windX !== undefined || windZ !== undefined ? { wind: { x: windX ?? 0.95, z: windZ ?? -0.25 } } : {}),
+        ...(label ? { label } : {})
+      }
+      s.mutate('agent: add vfx cue', (doc) => {
+        const target = shotOrDraft(doc.scenes.find(item => item.id === s.sceneId), shot.id)!
+        target.vfxCues = [...(target.vfxCues ?? []), cue]
+      })
+      return { cueId: cue.id, cue }
+    }
+
+    case 'clear_vfx_cues': {
+      const shot = requireShot()
+      const cueId = textParam(params, 'cueId')
+      s.mutate('agent: clear vfx cues', (doc) => {
+        const target = shotOrDraft(doc.scenes.find(item => item.id === s.sceneId), shot.id)!
+        if (cueId) {
+          target.vfxCues = (target.vfxCues ?? []).filter(c => c.id !== cueId)
+          if (!target.vfxCues.length) delete target.vfxCues
+        } else {
+          delete target.vfxCues
+        }
+      })
+      return { cleared: cueId ?? 'all' }
+    }
 
     case 'update_actor_mark':
     case 'delete_actor_mark':

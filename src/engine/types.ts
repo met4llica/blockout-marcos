@@ -219,6 +219,27 @@ export interface ReferenceVideo {
 export interface TimedReelText { start: number; end: number; text: string }
 export interface ReelLayer { hook: string; texts: TimedReelText[]; voice: TimedReelText[]; music: string; ambience: string }
 
+export type VfxCueKind = 'flash' | 'smoke' | 'cameraJolt'
+
+export interface VfxCue {
+  id: string
+  kind: VfxCueKind
+  /** Start time in seconds from shot start. */
+  time: number
+  /** Duration in seconds. */
+  duration: number
+  /** World-space origin of the impact/effect. */
+  position: V3
+  /** Optional 0..2 intensity multiplier (default 1). */
+  intensity?: number
+  /** Deterministic PRNG seed. */
+  seed: number
+  /** Optional wind drift vector in m/s for smoke plumes. */
+  wind?: { x: number; z: number }
+  /** Optional short label for prompt physics sync. */
+  label?: string
+}
+
 export interface ShotVariant { id: string; name: string; path: string }
 
 export interface Shot {
@@ -226,6 +247,8 @@ export interface Shot {
   continuationOf?: string
   /** Per-entity clip phase offsets (seconds) carried across continuation cuts. */
   modelAnimationOffsets?: Record<string, number>
+  /** Deterministic impact cues (480p-legible flash, dark ragged smoke, camera jolt). */
+  vfxCues?: VfxCue[]
   variants?: ShotVariant[]
   activeVariantId?: string
   spliceNotes?: string

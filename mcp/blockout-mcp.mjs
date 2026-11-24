@@ -274,6 +274,22 @@ const TOOLS = [
     description: 'Remove all camera marks from the active shot (keeps actor marks).',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false }
   },
+  editTool('add_vfx_cue', 'Add a deterministic 480p-legible impact cue on @Video1 and sync it in Physics and contact: flash (3-4 frame white->yellow->orange >=60px at 270px width), smoke (dense dark ragged wind-sheared plume from exact impact point), or cameraJolt (damped camera kick).', {
+    kind: { type: 'string', enum: ['flash', 'smoke', 'cameraJolt'] },
+    time: number,
+    x: number,
+    y: number,
+    z: number,
+    duration: number,
+    intensity: number,
+    seed: number,
+    windX: number,
+    windZ: number,
+    label: string
+  }, ['kind', 'time']),
+  editTool('clear_vfx_cues', 'Remove one VFX cue by cueId or clear all VFX cues on the active shot.', {
+    cueId: string
+  }),
   {
     name: 'set_shot',
     description: 'Update the active shot settings. Omitted fields are unchanged.',

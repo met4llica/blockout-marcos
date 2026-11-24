@@ -199,6 +199,28 @@ export function validateProject(doc: unknown): ValidationIssue[] {
         )) {
           err(`scenes[${i}].shots[${j}].modelAnimationOffsets`, 'must map entity ids to finite numbers')
         }
+        if (shot.vfxCues !== undefined) {
+          if (!Array.isArray(shot.vfxCues)) {
+            err(`scenes[${i}].shots[${j}].vfxCues`, 'must be an array')
+          } else {
+            ;(shot.vfxCues as unknown[]).forEach((cue, k) => {
+              if (!cue || typeof cue !== 'object') {
+                err(`scenes[${i}].shots[${j}].vfxCues[${k}]`, 'must be an object')
+                return
+              }
+              const c = cue as Record<string, unknown>
+              if (!['flash', 'smoke', 'cameraJolt'].includes(String(c.kind))) {
+                err(`scenes[${i}].shots[${j}].vfxCues[${k}].kind`, 'must be flash, smoke or cameraJolt')
+              }
+              if (typeof c.time !== 'number' || !Number.isFinite(c.time) || c.time < 0) {
+                err(`scenes[${i}].shots[${j}].vfxCues[${k}].time`, 'must be a nonnegative number')
+              }
+              if (typeof c.duration !== 'number' || !Number.isFinite(c.duration) || c.duration <= 0) {
+                err(`scenes[${i}].shots[${j}].vfxCues[${k}].duration`, 'must be > 0')
+              }
+            })
+          }
+        }
       })
     }
     if (Array.isArray(scene.drafts)) {

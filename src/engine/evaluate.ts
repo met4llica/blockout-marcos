@@ -14,6 +14,7 @@ import { easedProgress, lerp, lerpAngle, smoothstep } from './easing'
 import { GAITS, checkSpeed, type SpeedVerdict } from './gaits'
 import { Path, headingOf } from './path'
 import { RigNoise } from './rigs'
+import { evaluateCameraJolt } from './vfx'
 import type {
   ActorMark,
   CameraMark,
@@ -530,15 +531,16 @@ export class ShotEvaluator {
     }
 
     const noise = this.rigNoise.offsetAt(time, cam.rigIntensity, this.shot.continuationOf ? 0.35 : 0)
+    const jolt = evaluateCameraJolt(this.shot.vfxCues, time)
     return {
       position: {
-        x: position.x + noise.dx,
-        y: position.y + noise.dy,
-        z: position.z + noise.dz
+        x: position.x + noise.dx + jolt.dx,
+        y: position.y + noise.dy + jolt.dy,
+        z: position.z + noise.dz + jolt.dz
       },
-      pan: pan + noise.dpan,
-      tilt: tilt + noise.dtilt,
-      roll: roll + noise.droll,
+      pan: pan + noise.dpan + jolt.dpan,
+      tilt: tilt + noise.dtilt + jolt.dtilt,
+      roll: roll + noise.droll + jolt.droll,
       focalLength,
       focusDistance,
       vfov: verticalFov(cam.sensorId, focalLength, this.shot.aspect)
