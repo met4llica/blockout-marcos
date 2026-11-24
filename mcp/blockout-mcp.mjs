@@ -66,10 +66,11 @@ const TOOLS = [
   })),
   { name: 'save_project', description: 'Save the current project.json.', inputSchema: { type: 'object', additionalProperties: false } },
   editTool('undo', 'Undo the last project edit.'),
-  editTool('update_actor_mark', 'Patch a mark in the active blocking take (shared by its coverage shots). Angles are degrees, joint offsets radians. Null clears optional heading, joints, acting, propsInHand, or attachment.', {
+  editTool('update_actor_mark', 'Patch a mark in the active blocking take (shared by its coverage shots). Angles are degrees, joint offsets radians. Null clears optional heading, joints, acting, propsInHand, visible, or attachment.', {
     entityId: string, markId: string, ...markPatch, gait: string,
     arriveHeadingDeg: { type: ['number', 'null'] }, attachTo: nullableString,
     acting: nullableString, propsInHand: nullableString,
+    visible: { type: ['boolean', 'null'] },
     joints: { type: ['object', 'null'], additionalProperties: number }
   }, ['entityId', 'markId']),
   editTool('delete_actor_mark', 'Remove an actor mark by its stable ID.', { entityId: string, markId: string }, ['entityId', 'markId']),
@@ -239,6 +240,7 @@ const TOOLS = [
         attachTo: { type: 'string', description: 'Optional entity ID to ride after arriving.' },
         acting: { type: 'string', description: 'Optional beat-specific performance note.' },
         propsInHand: { type: 'string', description: 'Optional beat-specific held prop note.' },
+        visible: { type: 'boolean', description: 'Set false to hide the actor from this mark onward (vanish without fake travel); true to reappear.' },
         gait: {
           type: 'string',
           description: 'Movement style approaching this mark.'

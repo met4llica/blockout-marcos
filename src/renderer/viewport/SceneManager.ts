@@ -2167,6 +2167,7 @@ export class SceneManager {
     for (const es of state.entities) {
       const visual = this.visuals.get(es.entityId)
       if (!visual) continue
+      visual.root.visible = es.visible !== false
       visual.animation?.seek(
         visual.entity,
         t,

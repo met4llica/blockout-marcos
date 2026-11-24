@@ -22,6 +22,7 @@ type ActorBeat = {
   pose: boolean
   motion?: string
   acting?: string
+  visible: boolean
 }
 type Beat = { start: number; end: number; camera: CameraBeat; actors: ActorBeat[] }
 const MOTION_NAMES = new Map(MOTION_PRESETS.map(preset => [preset.id, preset.name]))
@@ -48,9 +49,13 @@ function actorBeat(
   a: EntityState,
   b: EntityState,
   gait: EntityState['gait'],
+  visible: boolean,
   motion?: string,
   acting?: string
 ): ActorBeat {
+  if (!visible) {
+    return { turn: 0, pose: false, visible: false, acting }
+  }
   const displacement = difference(a.position, b.position)
   const turn = angleDelta(a.heading, b.heading)
   const turningInPlace = gait === 'stand' && Math.abs(turn) > 1e-7
@@ -63,7 +68,8 @@ function actorBeat(
     turn: !travel && (turningInPlace || Math.abs(turn) > 0.002) ? Math.sign(turn) : 0,
     pose: [...joints].some(joint => Math.abs((b.joints?.[joint] ?? 0) - (a.joints?.[joint] ?? 0)) > 0.002),
     motion,
-    acting
+    acting,
+    visible: true
   }
 }
 
@@ -122,6 +128,8 @@ function compatible(a: Beat, b: Beat): boolean {
 function sameActorActions(a: Beat, b: Beat): boolean {
   return a.actors.every((actor, i) => {
     const other = b.actors[i]!
+    if (actor.visible !== other.visible) return false
+    if (!actor.visible) return true
     if (actor.acting !== other.acting) return false
     if (actor.motion || other.motion) return actor.motion === other.motion
     return actor.gait === other.gait && actor.turn === other.turn && actor.pose === other.pose && sameDirection(actor.travel, other.travel)
@@ -197,13 +205,17 @@ export function promptBeats(
       start,
       end: end === lastFrameTime ? duration : end,
       camera: cameraBeat(a, b, lead, orbit, beats.at(-1)?.camera.follow),
-      actors: subjects.map(subject => actorBeat(
-        a.entities.find(e => e.entityId === subject.id)!,
-        b.entities.find(e => e.entityId === subject.id)!,
-        middle.entities.find(e => e.entityId === subject.id)!.gait,
-        start < end ? motionAt(tracks.get(subject.id) ?? [], middle.time) : undefined,
-        activeActorNotes(scene, shot, subject, middle.time).acting
-      ))
+      actors: subjects.map(subject => {
+        const midEntity = middle.entities.find(e => e.entityId === subject.id)!
+        return actorBeat(
+          a.entities.find(e => e.entityId === subject.id)!,
+          b.entities.find(e => e.entityId === subject.id)!,
+          midEntity.gait,
+          midEntity.visible !== false,
+          start < end ? motionAt(tracks.get(subject.id) ?? [], middle.time) : undefined,
+          activeActorNotes(scene, shot, subject, middle.time).acting
+        )
+      })
     }
     const current = beats.at(-1)
     if (previous && current && compatible(previous, beat)) {
@@ -244,7 +256,14 @@ export function actorActions(
     const subject = subjects?.[i]
     const hasActiveClip = Boolean(subject?.sourceFile && (subject.animationSpeed ?? 1) > 0)
     const suffix = actor.acting ? ` (${actor.acting})` : ''
-    if (actor.motion) return `${name} performs ${actor.motion}${suffix}`
+    if (!actor.visible) {
+      return previous?.visible !== false && previous !== undefined
+        ? `${name} vanishes from the frame`
+        : `${name} remains out of frame`
+    }
+    const prefix = previous && !previous.visible ? `${name} appears` : name
+    const appearedOnly = Boolean(previous && !previous.visible)
+    if (actor.motion) return `${appearedOnly ? `${name} appears and` : name} performs ${actor.motion}${suffix}`
     if (actor.travel) {
       const prior = previousTravel.get(i)
       previousTravel.set(i, actor.travel)
@@ -252,11 +271,14 @@ export function actorActions(
         const clipLabel = humanizeClipName(subject.animationClip)
         return (prior && direction(prior, actor.travel) < -0.5
           ? `${name} reverses direction while performing ${clipLabel}`
-          : `${name} moves (${clipLabel})`) + suffix
+          : `${appearedOnly ? `${name} appears and` : name} moves (${clipLabel})`) + suffix
       }
       const verb = TRAVEL_VERBS[actor.gait ?? 'stand'] ?? 'moves'
-      return (prior && direction(prior, actor.travel) < -0.5 ? `${name} reverses direction and ${verb}` : `${name} ${verb}`) + suffix
+      return (prior && direction(prior, actor.travel) < -0.5
+        ? `${name} reverses direction and ${verb}`
+        : `${appearedOnly ? `${name} appears and` : name} ${verb}`) + suffix
     }
+    if (appearedOnly) return `${prefix} in the frame${suffix}`
     if (actor.turn) return `${name} turns in place${actor.pose ? ' and changes pose' : ''}${suffix}`
     if (actor.pose) return `${name} changes pose${suffix}`
     if (hasActiveClip) return `${name} performs ${humanizeClipName(subject?.animationClip)}${suffix}`

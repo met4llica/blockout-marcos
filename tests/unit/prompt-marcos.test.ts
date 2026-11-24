@@ -403,3 +403,28 @@ it('emits Start/End frame assignments, studio-background guard, acting/propsInHa
   expect(prompt).toContain('holding a fan of bills in right hand and a phone in left hand')
   expect(prompt).toContain("Keep MARCOS's face, hair and wardrobe identical to @Image2 in every frame.")
 })
+
+it('evaluates per-mark actor visibility and writes vanishes/appears instead of fake travel', () => {
+  const scene = createScene(1), shot = scene.shots[0]!
+  shot.duration = 5
+  const spirit = createEntity('person.man', 'Spirit', { x: 0, y: 0, z: -4 })
+  spirit.label = { text: 'SHOORT', color: '#e5484d' }
+  scene.entities.push(spirit)
+  const m0 = createActorMark({ x: 0, y: 0, z: -4 }, 0, 'stand')
+  const m1 = { ...createActorMark({ x: 0, y: 0, z: -4 }, 2.0, 'stand'), visible: false }
+  // Reposition 40m away while invisible, then reappear at 3.8s: zero speed warnings and zero fake run.
+  const m2 = { ...createActorMark({ x: 40, y: 0, z: -4 }, 3.8, 'stand'), visible: true }
+  scene.blocking[0]!.tracks.push({ entityId: spirit.id, marks: [m0, m1, m2] })
+  shot.camera.marks = [createCameraMark({ x: 0, y: 1.5, z: 2 }, 0, 0, 0, 35)]
+
+  const ev = new ShotEvaluator(scene, shot)
+  expect(ev.evaluate(1.0).entities[0]!.visible).toBe(true)
+  expect(ev.evaluate(2.5).entities[0]!.visible).toBe(false)
+  expect(ev.evaluate(4.0).entities[0]!.visible).toBe(true)
+  expect(ev.warnings()).toEqual([])
+
+  const prompt = generateMarcosPrompt(scene, shot)
+  expect(prompt).toContain('SHOORT vanishes from the frame')
+  expect(prompt).toContain('SHOORT appears in the frame')
+  expect(prompt).not.toMatch(/SHOORT (?:walks|runs|moves)/)
+})

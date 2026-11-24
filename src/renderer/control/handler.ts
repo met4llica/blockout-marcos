@@ -122,6 +122,9 @@ function actorPatch(params: Params, shot: Shot, mark: ActorMark, scene: Scene, e
   }
   const acting = params.acting === null ? undefined : textParam(params, 'acting')
   const propsInHand = params.propsInHand === null ? undefined : textParam(params, 'propsInHand')
+  if (params.visible !== undefined && params.visible !== null && typeof params.visible !== 'boolean') {
+    throw new Error('visible must be a boolean or null.')
+  }
   const result = { ...mark, ...markPatch(params, shot, mark), gait }
   if (heading !== undefined) result.arriveHeading = toRad(heading)
   if (params.arriveHeadingDeg === null) delete result.arriveHeading
@@ -133,6 +136,8 @@ function actorPatch(params: Params, shot: Shot, mark: ActorMark, scene: Scene, e
   else if (acting !== undefined) result.acting = acting.trim() || undefined
   if (params.propsInHand === null) delete result.propsInHand
   else if (propsInHand !== undefined) result.propsInHand = propsInHand.trim() || undefined
+  if (params.visible === null || params.visible === true) delete result.visible
+  else if (params.visible === false) result.visible = false
   if (gait !== mark.gait) delete result.poseSample
   return result
 }
@@ -548,6 +553,10 @@ async function execute(action: string, params: Params): Promise<unknown> {
       const offsets = joints === undefined ? undefined : jointOffsets(joints)
       const acting = textParam(params, 'acting')?.trim()
       const propsInHand = textParam(params, 'propsInHand')?.trim()
+      if (params.visible !== undefined && typeof params.visible !== 'boolean') {
+        throw new Error('visible must be a boolean.')
+      }
+      const visible = bool(params, 'visible')
       let markId = ''
       s.mutate('agent: actor mark', (doc) => {
         const target = doc.scenes.find((item) => item.id === scene.id)!.blocking.find((item) => item.id === take.id)!
@@ -568,6 +577,8 @@ async function execute(action: string, params: Params): Promise<unknown> {
         if (attachTo !== undefined) mark.attachTo = attachTo
         if (acting) mark.acting = acting
         if (propsInHand) mark.propsInHand = propsInHand
+        if (visible === false) mark.visible = false
+        else if (visible === true) delete mark.visible
         if (!inherited) track.marks.push(mark)
         markId = mark.id
       })

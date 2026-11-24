@@ -79,6 +79,7 @@ export function createContinuationShot(scene: Scene, source: Shot, name: string)
       const mark = createActorMark({ ...entity.position }, 0, gait)
       mark.arriveHeading = entity.heading
       if (entity.joints) mark.joints = { ...entity.joints }
+      if (entity.visible === false) mark.visible = false
       mark.poseSample = {
         time: entity.animationTime ?? time,
         distanceTravelled: entity.distanceTravelled,

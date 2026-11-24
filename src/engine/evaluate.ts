@@ -183,6 +183,19 @@ export interface SpeedWarning {
   gait: GaitId
 }
 
+function visibilityAtMarks(marks: readonly ActorMark[], time: number): boolean {
+  const sorted = [...marks].sort((a, b) => a.time - b.time)
+  const first = sorted[0]
+  if (!first) return true
+  if (time < first.time - 1e-9) return first.visible !== false
+  let current = first.visible !== false
+  for (const m of sorted) {
+    if (m.time <= time + 1e-9) current = m.visible !== false
+    else break
+  }
+  return current
+}
+
 export class ShotEvaluator {
   readonly scene: Scene
   readonly shot: Shot
@@ -315,6 +328,7 @@ export class ShotEvaluator {
         : r.atMark?.joints
           ? { ...r.atMark.joints }
           : undefined
+      const visible = visibilityAtMarks(marks, time)
       entities.push({
         entityId: entity.id,
         position: r.position,
@@ -323,7 +337,8 @@ export class ShotEvaluator {
         distanceTravelled: sample?.distanceTravelled ?? r.distanceTravelled,
         speed: sample?.speed ?? r.speed,
         animationTime: sample?.time,
-        joints
+        joints,
+        visible
       })
     }
 
@@ -334,7 +349,8 @@ export class ShotEvaluator {
         heading: entity.transform.rotationY,
         gait: 'stand',
         distanceTravelled: 0,
-        speed: 0
+        speed: 0,
+        visible: true
       })
     }
 
@@ -535,6 +551,7 @@ export class ShotEvaluator {
     for (const { entity, legs } of this.entityLegs.values()) {
       const spec = assetSpec(entity.assetId)
       legs.forEach((leg, i) => {
+        if (leg.from.visible === false) return
         const duration = leg.arriveTime - leg.departTime
         if (duration <= 0 || leg.path.length < 0.05) return
         const impliedSpeed = leg.path.length / duration

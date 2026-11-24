@@ -178,6 +178,9 @@ export function screenDescription(scene: Scene, shot: Shot, state: ShotState): s
   if (!subjects.length) return `Wide establishing view with a ${cam.focalLength.toFixed(0)}mm lens; empty set.`
   return subjects.map(entity => {
     const e = state.entities.find(s => s.entityId === entity.id)!
+    if (e.visible === false) {
+      return `${subjectLabel(scene, entity)} is not present in the frame.`
+    }
     const h = entityHeight(entity.assetId, entity.transform.scale, entity.params)
     const dx = e.position.x - cam.position.x, dz = e.position.z - cam.position.z
     const forward = -sp * dx - cp * dz

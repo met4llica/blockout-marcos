@@ -1862,6 +1862,23 @@ function MarkInspector({
               }}
             />
           </div>
+          <div className="field" style={{ marginTop: 8 }}>
+            <label>
+              <input
+                type="checkbox"
+                checked={actorMark.visible !== false}
+                onChange={(e) => {
+                  const vis = e.target.checked
+                  editMark('mark visibility', (m) => {
+                    if (vis) delete (m as ActorMark).visible
+                    else (m as ActorMark).visible = false
+                  })
+                }}
+                style={{ width: 'auto', marginRight: 6 }}
+              />
+              Visible from this mark onward
+            </label>
+          </div>
         </div>
       )}
 

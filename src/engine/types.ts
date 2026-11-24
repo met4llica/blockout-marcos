@@ -149,6 +149,8 @@ export interface ActorMark extends MarkBase {
   acting?: string
   /** Optional beat-specific held prop note overriding entity.propsInHand. */
   propsInHand?: string
+  /** Visibility from this mark onward (false hides the actor without teleport travel). */
+  visible?: boolean
   /**
    * Boarding: on arriving at this mark, attach to the named entity for the
    * rest of the shot — walk to the bus door, then ride the bus. The offset
@@ -356,6 +358,8 @@ export interface EntityState {
   /** Interpolated per-joint pose offsets from the marks (radians). */
   joints?: Record<string, number>
   animationTime?: number
+  /** Evaluated visibility at time t (defaults to true). */
+  visible?: boolean
 }
 
 /** Result of evaluating the camera at time t (rig noise already applied). */
