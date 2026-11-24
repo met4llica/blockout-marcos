@@ -95,6 +95,10 @@ export interface Entity {
   /** Starting phase in clip seconds and playback rate (zero freezes). */
   animationOffset?: number
   animationSpeed?: number
+  /** Optional short performance direction (e.g. "confident pace, slight smirk"). */
+  acting?: string
+  /** Optional held prop description (e.g. "holding a fan of bills in right hand"). */
+  propsInHand?: string
   /**
    * Marriage: when set, this entity rides the named entity — it follows the
    * parent's motion (blocking marks, gizmo drags) at a fixed local offset.
@@ -141,6 +145,10 @@ export interface ActorMark extends MarkBase {
   poseSample?: { time: number; distanceTravelled: number; speed: number }
   /** Preset for the transition from the previous keyframe, for prompt descriptions. */
   motionPresetId?: string
+  /** Optional beat-specific acting note overriding entity.acting. */
+  acting?: string
+  /** Optional beat-specific held prop note overriding entity.propsInHand. */
+  propsInHand?: string
   /**
    * Boarding: on arriving at this mark, attach to the named entity for the
    * rest of the shot — walk to the bus door, then ride the bus. The offset
@@ -286,7 +294,14 @@ export interface ScanRef {
   holdout?: boolean
 }
 
-export type ContinuityRole = 'identity' | 'wardrobe' | 'location' | 'props' | 'lighting'
+export type ContinuityRole =
+  | 'identity'
+  | 'wardrobe'
+  | 'location'
+  | 'props'
+  | 'lighting'
+  | 'firstFrame'
+  | 'lastFrame'
 export interface ContinuityCard {
   id: string
   role: ContinuityRole

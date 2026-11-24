@@ -4,8 +4,8 @@ import { newId } from '@engine/ids'
 import { subjectLabel } from '@engine/cinematography'
 import { findShotOrDraft } from '@engine/reel'
 import type { Scene, Shot, ContinuityRole } from '@engine/types'
-const roles: ContinuityRole[] = ['identity','wardrobe','location','props','lighting']
-const labels = ['Identidad','Ropa','Locación','Utilería','Luz']
+const roles: ContinuityRole[] = ['identity','wardrobe','location','props','lighting','firstFrame','lastFrame']
+const labels = ['Identidad','Ropa','Locación','Utilería','Luz','Primer cuadro','Último cuadro']
 export function ContinuityInspector({scene,shot}: {scene:Scene;shot:Shot}): JSX.Element {
  const [error,setError]=useState('')
  const mutate=(fn:(sc:Scene,sh:Shot)=>void):void=>useStore.getState().mutate('Continuidad',doc=>{const sc=doc.scenes.find(s=>s.id===scene.id);const sh=findShotOrDraft(sc,shot.id);if(sc&&sh)fn(sc,sh)})

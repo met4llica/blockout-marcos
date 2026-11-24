@@ -1,4 +1,5 @@
 import { assetSpec } from './assets'
+import { activeActorNotes } from './cinematography'
 import { markDepartureTime, ShotEvaluator } from './evaluate'
 import { humanizeClipName } from './model-animation'
 import { MOTION_PRESETS } from './motions'
@@ -20,6 +21,7 @@ type ActorBeat = {
   turn: number
   pose: boolean
   motion?: string
+  acting?: string
 }
 type Beat = { start: number; end: number; camera: CameraBeat; actors: ActorBeat[] }
 const MOTION_NAMES = new Map(MOTION_PRESETS.map(preset => [preset.id, preset.name]))
@@ -42,7 +44,13 @@ function motionAt(marks: readonly ActorMark[], time: number): string | undefined
   return MOTION_NAMES.get(to.motionPresetId)
 }
 
-function actorBeat(a: EntityState, b: EntityState, gait: EntityState['gait'], motion?: string): ActorBeat {
+function actorBeat(
+  a: EntityState,
+  b: EntityState,
+  gait: EntityState['gait'],
+  motion?: string,
+  acting?: string
+): ActorBeat {
   const displacement = difference(a.position, b.position)
   const turn = angleDelta(a.heading, b.heading)
   const turningInPlace = gait === 'stand' && Math.abs(turn) > 1e-7
@@ -54,7 +62,8 @@ function actorBeat(a: EntityState, b: EntityState, gait: EntityState['gait'], mo
     idleGait: !travel ? gait : undefined,
     turn: !travel && (turningInPlace || Math.abs(turn) > 0.002) ? Math.sign(turn) : 0,
     pose: [...joints].some(joint => Math.abs((b.joints?.[joint] ?? 0) - (a.joints?.[joint] ?? 0)) > 0.002),
-    motion
+    motion,
+    acting
   }
 }
 
@@ -113,6 +122,7 @@ function compatible(a: Beat, b: Beat): boolean {
 function sameActorActions(a: Beat, b: Beat): boolean {
   return a.actors.every((actor, i) => {
     const other = b.actors[i]!
+    if (actor.acting !== other.acting) return false
     if (actor.motion || other.motion) return actor.motion === other.motion
     return actor.gait === other.gait && actor.turn === other.turn && actor.pose === other.pose && sameDirection(actor.travel, other.travel)
   })
@@ -191,7 +201,8 @@ export function promptBeats(
         a.entities.find(e => e.entityId === subject.id)!,
         b.entities.find(e => e.entityId === subject.id)!,
         middle.entities.find(e => e.entityId === subject.id)!.gait,
-        start < end ? motionAt(tracks.get(subject.id) ?? [], middle.time) : undefined
+        start < end ? motionAt(tracks.get(subject.id) ?? [], middle.time) : undefined,
+        activeActorNotes(scene, shot, subject, middle.time).acting
       ))
     }
     const current = beats.at(-1)
@@ -232,27 +243,28 @@ export function actorActions(
     const previous = beats[index - 1]?.actors[i]
     const subject = subjects?.[i]
     const hasActiveClip = Boolean(subject?.sourceFile && (subject.animationSpeed ?? 1) > 0)
-    if (actor.motion) return `${name} performs ${actor.motion}`
+    const suffix = actor.acting ? ` (${actor.acting})` : ''
+    if (actor.motion) return `${name} performs ${actor.motion}${suffix}`
     if (actor.travel) {
       const prior = previousTravel.get(i)
       previousTravel.set(i, actor.travel)
       if (hasActiveClip && subject?.animationClip) {
         const clipLabel = humanizeClipName(subject.animationClip)
-        return prior && direction(prior, actor.travel) < -0.5
+        return (prior && direction(prior, actor.travel) < -0.5
           ? `${name} reverses direction while performing ${clipLabel}`
-          : `${name} moves (${clipLabel})`
+          : `${name} moves (${clipLabel})`) + suffix
       }
       const verb = TRAVEL_VERBS[actor.gait ?? 'stand'] ?? 'moves'
-      return prior && direction(prior, actor.travel) < -0.5 ? `${name} reverses direction and ${verb}` : `${name} ${verb}`
+      return (prior && direction(prior, actor.travel) < -0.5 ? `${name} reverses direction and ${verb}` : `${name} ${verb}`) + suffix
     }
-    if (actor.turn) return `${name} turns in place${actor.pose ? ' and changes pose' : ''}`
-    if (actor.pose) return `${name} changes pose`
-    if (hasActiveClip) return `${name} performs ${humanizeClipName(subject?.animationClip)}`
-    if (previous?.travel || previous?.turn || previous?.motion || previous?.pose) return `${name} pauses`
+    if (actor.turn) return `${name} turns in place${actor.pose ? ' and changes pose' : ''}${suffix}`
+    if (actor.pose) return `${name} changes pose${suffix}`
+    if (hasActiveClip) return `${name} performs ${humanizeClipName(subject?.animationClip)}${suffix}`
+    if (previous?.travel || previous?.turn || previous?.motion || previous?.pose) return `${name} pauses${suffix}`
     const isPerson = subject ? assetSpec(subject.assetId).category === 'people' : false
     if (isPerson && (actor.idleGait ?? 'stand') === 'stand' && !explicitStillness) {
-      return `${name} stands with natural breathing and subtle weight shift`
+      return `${name} stands with natural breathing and subtle weight shift${suffix}`
     }
-    return `${name} holds`
+    return `${name} holds${suffix}`
   }))
 }

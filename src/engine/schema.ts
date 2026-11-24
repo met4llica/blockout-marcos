@@ -160,6 +160,13 @@ export function validateProject(doc: unknown): ValidationIssue[] {
           (typeof animationSpeed !== 'number' || !Number.isFinite(animationSpeed) || animationSpeed < 0)) {
           err(`${entityPath}.animationSpeed`, 'must be a finite nonnegative number')
         }
+        const { acting, propsInHand } = entity as Record<string, unknown>
+        if (acting !== undefined && typeof acting !== 'string') {
+          err(`${entityPath}.acting`, 'must be a string')
+        }
+        if (propsInHand !== undefined && typeof propsInHand !== 'string') {
+          err(`${entityPath}.propsInHand`, 'must be a string')
+        }
       })
     }
     if (!Array.isArray(scene.blocking) || (scene.blocking as unknown[]).length === 0)

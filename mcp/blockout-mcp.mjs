@@ -66,9 +66,10 @@ const TOOLS = [
   })),
   { name: 'save_project', description: 'Save the current project.json.', inputSchema: { type: 'object', additionalProperties: false } },
   editTool('undo', 'Undo the last project edit.'),
-  editTool('update_actor_mark', 'Patch a mark in the active blocking take (shared by its coverage shots). Angles are degrees, joint offsets radians. Null clears optional heading, joints, or attachment.', {
+  editTool('update_actor_mark', 'Patch a mark in the active blocking take (shared by its coverage shots). Angles are degrees, joint offsets radians. Null clears optional heading, joints, acting, propsInHand, or attachment.', {
     entityId: string, markId: string, ...markPatch, gait: string,
     arriveHeadingDeg: { type: ['number', 'null'] }, attachTo: nullableString,
+    acting: nullableString, propsInHand: nullableString,
     joints: { type: ['object', 'null'], additionalProperties: number }
   }, ['entityId', 'markId']),
   editTool('delete_actor_mark', 'Remove an actor mark by its stable ID.', { entityId: string, markId: string }, ['entityId', 'markId']),
@@ -77,7 +78,7 @@ const TOOLS = [
   }, ['markId']),
   editTool('delete_camera_mark', 'Remove a mark from the active camera by its stable ID.', { markId: string }, ['markId']),
   editTool('import_continuity_reference', 'Copy a local image into the project and append it to a card. Supply cardId for an existing card or role to create one. Assigns the card to the active shot by default.', {
-    sourcePath: string, cardId: string, role: { enum: ['identity', 'wardrobe', 'location', 'props', 'lighting'] },
+    sourcePath: string, cardId: string, role: { enum: ['identity', 'wardrobe', 'location', 'props', 'lighting', 'firstFrame', 'lastFrame'] },
     entityId: string, notes: string, assign: boolean
   }, ['sourcePath']),
   editTool('assign_continuity', 'Assign or unassign an existing scene continuity card on the active shot.', {
@@ -149,7 +150,9 @@ const TOOLS = [
         x: { type: 'number', description: 'X position in meters (+X right).' },
         z: { type: 'number', description: 'Z position in meters (-Z forward/away).' },
         label: { type: 'string', description: 'Optional short uppercase label, e.g. "HERO".' },
-        rotationDeg: { type: 'number', description: 'Optional heading in degrees, clockwise from above; 0 faces -Z.' }
+        rotationDeg: { type: 'number', description: 'Optional heading in degrees, clockwise from above; 0 faces -Z.' },
+        acting: { type: 'string', description: 'Optional short performance note, e.g. "confident pace, subtle smile".' },
+        propsInHand: { type: 'string', description: 'Optional held prop note, e.g. "holding a fan of bills in right hand".' }
       },
       required: ['assetId', 'x', 'z'],
       additionalProperties: false
@@ -166,6 +169,8 @@ const TOOLS = [
         z: { type: 'number', description: 'Z position in meters (default 0).' },
         label: { type: 'string', description: 'Optional uppercase subject label for prompts/framing, e.g. "KNIGHT".' },
         rotationDeg: { type: 'number', description: 'Optional heading in degrees, clockwise from above; 0 faces -Z.' },
+        acting: { type: 'string', description: 'Optional short performance note.' },
+        propsInHand: { type: 'string', description: 'Optional held prop note.' },
         animationClip: { type: 'string', description: 'Clip name. Default is the first clip.' },
         animationOffset: { type: 'number', description: 'Start offset in clip seconds (default 0).' },
         animationSpeed: { type: 'number', minimum: 0, description: 'Playback rate (default 1). Zero freezes the clip.' }
@@ -199,7 +204,9 @@ const TOOLS = [
         x: { type: 'number', description: 'X in meters (+X right).' },
         z: { type: 'number', description: 'Z in meters (-Z away).' },
         y: { type: 'number', description: 'Optional height in meters above ground.' },
-        rotationDeg: { type: 'number', description: 'Optional heading, clockwise from above; 0 faces -Z.' }
+        rotationDeg: { type: 'number', description: 'Optional heading, clockwise from above; 0 faces -Z.' },
+        acting: { type: ['string', 'null'], description: 'Optional performance note; null clears.' },
+        propsInHand: { type: ['string', 'null'], description: 'Optional held prop note; null clears.' }
       },
       required: ['entityId', 'x', 'z'],
       additionalProperties: false
@@ -230,6 +237,8 @@ const TOOLS = [
         arriveHeadingDeg: { type: 'number', description: 'Heading on arrival, in degrees.' },
         joints: { type: 'object', additionalProperties: { type: 'number' }, description: 'Joint offsets in radians, including headY for gaze.' },
         attachTo: { type: 'string', description: 'Optional entity ID to ride after arriving.' },
+        acting: { type: 'string', description: 'Optional beat-specific performance note.' },
+        propsInHand: { type: 'string', description: 'Optional beat-specific held prop note.' },
         gait: {
           type: 'string',
           description: 'Movement style approaching this mark.'

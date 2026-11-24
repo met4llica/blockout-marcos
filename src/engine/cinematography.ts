@@ -132,6 +132,46 @@ function activeTravelPose(scene: Scene, shot: Shot, entityId: string, time: numb
   return undefined
 }
 
+export function activeActorNotes(
+  scene: Scene,
+  shot: Shot,
+  entity: Entity,
+  time: number
+): { acting?: string; propsInHand?: string } {
+  const track = scene.blocking.find(b => b.id === shot.blockingTakeId)?.tracks.find(t => t.entityId === entity.id)
+  let markActing: string | undefined
+  let markProps: string | undefined
+  if (track && track.marks.length > 0) {
+    const sorted = [...track.marks].sort((a, b) => a.time - b.time)
+    let matched = false
+    for (let i = 0; i < sorted.length - 1; i++) {
+      const from = sorted[i]!, to = sorted[i + 1]!
+      const depart = markDepartureTime(from, to)
+      const arrive = Math.max(to.time, depart + 0.001)
+      if (time < depart) {
+        markActing = from.acting
+        markProps = from.propsInHand
+        matched = true
+        break
+      }
+      if (time <= arrive) {
+        markActing = to.acting ?? from.acting
+        markProps = to.propsInHand ?? from.propsInHand
+        matched = true
+        break
+      }
+    }
+    if (!matched) {
+      const last = sorted.at(-1)!
+      markActing = last.acting
+      markProps = last.propsInHand
+    }
+  }
+  const acting = (markActing ?? entity.acting)?.trim() || undefined
+  const propsInHand = (markProps ?? entity.propsInHand)?.trim() || undefined
+  return { acting, propsInHand }
+}
+
 export function screenDescription(scene: Scene, shot: Shot, state: ShotState): string {
   const cam = state.camera, cp = Math.cos(cam.pan), sp = Math.sin(cam.pan), ct = Math.cos(cam.tilt), st = Math.sin(cam.tilt)
   const subjects = promptSubjects(scene, shot)
@@ -174,7 +214,8 @@ export function screenDescription(scene: Scene, shot: Shot, state: ShotState): s
       : activeTravelPose(scene, shot, entity.id, state.time)
     const gait = travelPose ?? (e.gait === 'walk' || e.gait === 'jog' || e.gait === 'run' ? undefined : GAIT_POSES[e.gait])
     const pose = Object.values(e.joints ?? {}).some(value => Math.abs(value) > 0.01) ? 'in the reference pose' : gait
-    return `${size.charAt(0).toUpperCase()+size.slice(1)} ${angle} view with a ${cam.focalLength.toFixed(0)}mm lens. ${subjectLabel(scene, entity)} is ${[pose, facing, placement].filter(Boolean).join(', ')}.`
+    const notes = activeActorNotes(scene, shot, entity, state.time)
+    return `${size.charAt(0).toUpperCase()+size.slice(1)} ${angle} view with a ${cam.focalLength.toFixed(0)}mm lens. ${subjectLabel(scene, entity)} is ${[pose, notes.propsInHand, facing, placement].filter(Boolean).join(', ')}.`
   }).join(' ')
 }
 /** Subject orientation relative to the lens, in words a video model can follow. */

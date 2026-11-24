@@ -9,7 +9,7 @@ export async function importModel(
   sourcePath: string,
   position: V3,
   animation: ModelAnimationSettings = {},
-  extras: { label?: string; rotationY?: number } = {}
+  extras: { label?: string; rotationY?: number; acting?: string; propsInHand?: string } = {}
 ): Promise<string> {
   const { projectFolder, sceneId, doc } = useStore.getState()
   if (!doc || !projectFolder || !sceneId) throw new Error('Open or save a project before importing models.')
@@ -27,6 +27,8 @@ export async function importModel(
     name: result.name,
     sourceFile: result.relativePath,
     ...(label ? { label } : {}),
+    ...(extras.acting ? { acting: extras.acting } : {}),
+    ...(extras.propsInHand ? { propsInHand: extras.propsInHand } : {}),
     ...animation
   })
   const measuredHeight = await getSceneManager()?.measuredModelHeight(entityId)

@@ -364,3 +364,42 @@ it('describes active walk pose at t=0 with easeOut and labels post-walk camera g
   expect(prompt).toContain('3.8-4.6 s | Camera settle / MARCOS pauses')
   expect(prompt).toContain('The camera gently glides to a settle.')
 })
+
+it('emits Start/End frame assignments, studio-background guard, acting/propsInHand notes, and closing identity lock lines', () => {
+  const doc = createProject('ContinuityFull')
+  const scene = doc.scenes[0]!, shot = scene.shots[0]!
+  const ceo = createEntity('person.man', 'CEO', { x: 0, y: 0, z: -3 })
+  ceo.label = { text: 'MARCOS', color: '#3b82f6' }
+  ceo.acting = 'confident pace, calm expression'
+  ceo.propsInHand = 'holding a fan of bills in right hand and a phone in left hand'
+  scene.entities.push(ceo)
+
+  const m0 = createActorMark({ x: 0, y: 0, z: -4 }, 0, 'stand')
+  const m1 = createActorMark({ x: 0, y: 0, z: -2 }, 4, 'walk')
+  m1.acting = 'confident stride'
+  scene.blocking[0]!.tracks.push({ entityId: ceo.id, marks: [m0, m1] })
+  shot.camera.marks = [createCameraMark({ x: 0, y: 1.5, z: 1 }, 0, 0, 0, 35)]
+
+  scene.continuity = [
+    { id: 'c_start', role: 'firstFrame', notes: '', images: ['assets/start.png'] },
+    { id: 'c_face', role: 'identity', entityId: ceo.id, notes: '', images: ['assets/ceo_face.png'] },
+    { id: 'c_end', role: 'lastFrame', notes: '', images: ['assets/end.png'] }
+  ]
+  shot.continuityIds = ['c_start', 'c_face', 'c_end']
+
+  const reopened = parseProject(serializeProject(doc)).doc!.scenes[0]!
+  const prompt = generateMarcosPrompt(reopened, reopened.shots[0]!)
+
+  expect(prompt).toContain(
+    'Start frame = @Image1 (assets/start.png): exact opening frame; match its composition, location, light and colors.'
+  )
+  expect(prompt).toContain(
+    '@Image2 = assets/ceo_face.png: identity only for MARCOS. Ignore its studio background.'
+  )
+  expect(prompt).toContain(
+    'End frame = @Image3 (assets/end.png): exact ending frame; land smoothly on its composition, location, light and colors.'
+  )
+  expect(prompt).toContain('MARCOS walks (confident stride)')
+  expect(prompt).toContain('holding a fan of bills in right hand and a phone in left hand')
+  expect(prompt).toContain("Keep MARCOS's face, hair and wardrobe identical to @Image2 in every frame.")
+})

@@ -4,7 +4,7 @@ import { ShotEvaluator } from './evaluate'
 import { shotFrameTiming } from './frame-timing'
 import { actorActions, promptBeats } from './prompt-beats'
 import { physicsLines } from './prompt-physics'
-import { continuityAssignments, continuityPromptLines, shotReelBrief } from './reel'
+import { continuityAssignments, continuityPromptLines, identityLockLines, shotReelBrief } from './reel'
 import type { Scene, Shot } from './types'
 
 export const MARCOS_REFERENCE = 'reference.mp4'
@@ -93,5 +93,7 @@ export function generateMarcosPrompt(scene: Scene, shot: Shot, reference: string
   const music = /\bmusic\b/i.test(exclusions) ? '' : reel.music
   const voice = excludesVoiceover(shot.promptSettings?.exclusions) ? '' : reel.voice.map(c => `Voiceover ${seconds(c.start)}-${seconds(c.end)} s: ${c.text.trim()}`).join('\n')
   lines.push('Sound', [sound, music, voice].filter(Boolean).join('\n'), `No ${exclusions}`)
+  const locks = identityLockLines(scene, shot)
+  if (locks.length > 0) lines.push(locks.join('\n'))
   return lines.join('\n\n')
 }

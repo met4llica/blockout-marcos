@@ -17,7 +17,7 @@ import { getProfile } from '@engine/profiles'
 import { renderStillPngForTest, screenshotDims, type ExportResolution } from '../export/exporter'
 import { ShotEvaluator } from '@engine/evaluate'
 import { GAITS } from '@engine/gaits'
-import { emptyReel } from '@engine/reel'
+import { CONTINUITY_ROLES, emptyReel } from '@engine/reel'
 import { RIGS } from '@engine/rigs'
 import { getSceneManager } from '../export/scene-access'
 import { importModel, type ModelAnimationSettings } from '../model-import'
@@ -120,6 +120,8 @@ function actorPatch(params: Params, shot: Shot, mark: ActorMark, scene: Scene, e
   if (attachTo !== undefined && (attachTo === entityId || !scene.entities.some((entity) => entity.id === attachTo))) {
     throw new Error('attachTo must be the ID of another entity in the active scene.')
   }
+  const acting = params.acting === null ? undefined : textParam(params, 'acting')
+  const propsInHand = params.propsInHand === null ? undefined : textParam(params, 'propsInHand')
   const result = { ...mark, ...markPatch(params, shot, mark), gait }
   if (heading !== undefined) result.arriveHeading = toRad(heading)
   if (params.arriveHeadingDeg === null) delete result.arriveHeading
@@ -127,6 +129,10 @@ function actorPatch(params: Params, shot: Shot, mark: ActorMark, scene: Scene, e
   if (params.attachTo === null) delete result.attachTo
   if (params.joints === null) delete result.joints
   else if (params.joints !== undefined) result.joints = jointOffsets(params.joints)
+  if (params.acting === null) delete result.acting
+  else if (acting !== undefined) result.acting = acting.trim() || undefined
+  if (params.propsInHand === null) delete result.propsInHand
+  else if (propsInHand !== undefined) result.propsInHand = propsInHand.trim() || undefined
   if (gait !== mark.gait) delete result.poseSample
   return result
 }
@@ -216,6 +222,8 @@ async function summary(): Promise<unknown> {
             z: e.transform.position.z,
             rotationDeg: toDeg(e.transform.rotationY),
             label: e.label?.text,
+            ...(e.acting ? { acting: e.acting } : {}),
+            ...(e.propsInHand ? { propsInHand: e.propsInHand } : {}),
             ...(e.sourceFile && {
               animationClip: e.animationClip,
               animationOffset: e.animationOffset,
@@ -411,13 +419,17 @@ async function execute(action: string, params: Params): Promise<unknown> {
       const entityId = s.addEntity(assetId, { x, y: 0, z })
       const rotationDeg = flt(params, 'rotationDeg')
       const label = str(params, 'label')
-      if (rotationDeg !== undefined || label) {
+      const acting = textParam(params, 'acting')?.trim()
+      const propsInHand = textParam(params, 'propsInHand')?.trim()
+      if (rotationDeg !== undefined || label || acting !== undefined || propsInHand !== undefined) {
         s.mutate('agent: place entity', (doc) => {
           for (const scene of doc.scenes) {
             const e = scene.entities.find((en) => en.id === entityId)
             if (!e) continue
             if (rotationDeg !== undefined) e.transform.rotationY = toRad(rotationDeg)
             if (label) e.label = { text: label, color: e.label?.color ?? nextSubjectLabelColor(scene) }
+            if (acting) e.acting = acting
+            if (propsInHand) e.propsInHand = propsInHand
           }
         })
       }
@@ -430,13 +442,17 @@ async function execute(action: string, params: Params): Promise<unknown> {
       if (!sourcePath) throw new Error('sourcePath is required.')
       const label = textParam(params, 'label')?.trim()
       const rotationDeg = numberParam(params, 'rotationDeg')
+      const acting = textParam(params, 'acting')?.trim()
+      const propsInHand = textParam(params, 'propsInHand')?.trim()
       const entityId = await importModel(sourcePath, {
         x: numberParam(params, 'x') ?? 0,
         y: 0,
         z: numberParam(params, 'z') ?? 0
       }, modelAnimationParams(params), {
         ...(label ? { label } : {}),
-        ...(rotationDeg !== undefined ? { rotationY: toRad(rotationDeg) } : {})
+        ...(rotationDeg !== undefined ? { rotationY: toRad(rotationDeg) } : {}),
+        ...(acting ? { acting } : {}),
+        ...(propsInHand ? { propsInHand } : {})
       })
       return { entityId, animationClips: (await getSceneManager()?.modelClips(entityId)) ?? [] }
     }
@@ -472,10 +488,16 @@ async function execute(action: string, params: Params): Promise<unknown> {
           const y = flt(params, 'y')
           const z = flt(params, 'z')
           const rotationDeg = flt(params, 'rotationDeg')
+          const acting = params.acting === null ? null : textParam(params, 'acting')
+          const propsInHand = params.propsInHand === null ? null : textParam(params, 'propsInHand')
           if (x !== undefined) e.transform.position.x = x
           if (y !== undefined) e.transform.position.y = y
           if (z !== undefined) e.transform.position.z = z
           if (rotationDeg !== undefined) e.transform.rotationY = toRad(rotationDeg)
+          if (acting === null) delete e.acting
+          else if (acting !== undefined) e.acting = acting.trim() || undefined
+          if (propsInHand === null) delete e.propsInHand
+          else if (propsInHand !== undefined) e.propsInHand = propsInHand.trim() || undefined
         }
       })
       if (!found) throw new Error(`No entity "${entityId}" — call get_state for ids.`)
@@ -524,6 +546,8 @@ async function execute(action: string, params: Params): Promise<unknown> {
       }
       const { joints } = params
       const offsets = joints === undefined ? undefined : jointOffsets(joints)
+      const acting = textParam(params, 'acting')?.trim()
+      const propsInHand = textParam(params, 'propsInHand')?.trim()
       let markId = ''
       s.mutate('agent: actor mark', (doc) => {
         const target = doc.scenes.find((item) => item.id === scene.id)!.blocking.find((item) => item.id === take.id)!
@@ -542,6 +566,8 @@ async function execute(action: string, params: Params): Promise<unknown> {
         if (heading !== undefined) mark.arriveHeading = toRad(heading)
         if (offsets !== undefined) mark.joints = offsets
         if (attachTo !== undefined) mark.attachTo = attachTo
+        if (acting) mark.acting = acting
+        if (propsInHand) mark.propsInHand = propsInHand
         if (!inherited) track.marks.push(mark)
         markId = mark.id
       })
@@ -613,7 +639,7 @@ async function execute(action: string, params: Params): Promise<unknown> {
       const assigned = bool(params, 'assign') ?? true
       if (!path || !/\.(png|jpe?g|webp)$/i.test(path)) throw new Error('sourcePath must point to a PNG, JPEG or WebP image.')
       if (cardId ? !scene.continuity?.some(card => card.id === cardId)
-        : !role || !['identity', 'wardrobe', 'location', 'props', 'lighting'].includes(role)) {
+        : !role || !CONTINUITY_ROLES.includes(role)) {
         throw new Error('Provide an existing cardId or a valid continuity role.')
       }
       if (entityId && !scene.entities.some(entity => entity.id === entityId)) throw new Error('Unknown continuity entity.')

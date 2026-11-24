@@ -62,13 +62,30 @@ export function continuityAssignments(scene: Scene, shot: Shot): ContinuityAssig
   }).map((ref, i) => ({ ...ref, tag: `@Image${i + 1}` }))
 }
 
+export const CONTINUITY_ROLES: readonly ContinuityRole[] = [
+  'identity', 'wardrobe', 'location', 'props', 'lighting', 'firstFrame', 'lastFrame'
+]
+
 export function continuityReferencePurpose(ref: ContinuityAssignment): string {
+  if (ref.role === 'firstFrame') return 'exact opening frame; match its composition, location, light and colors'
+  if (ref.role === 'lastFrame') return 'exact ending frame; land smoothly on its composition, location, light and colors'
   return `${ref.role} only${ref.target ? ` for ${ref.target}` : ''}`
 }
 
 export function continuityPromptLines(scene: Scene, shot: Shot): string[] {
   const cards = selectedCards(scene, shot)
-  const lines = continuityAssignments(scene, shot).map(ref => `${ref.tag} = ${ref.path}: ${continuityReferencePurpose(ref)}.`)
+  const lines = continuityAssignments(scene, shot).map(ref => {
+    if (ref.role === 'firstFrame') {
+      return `Start frame = ${ref.tag} (${ref.path}): ${continuityReferencePurpose(ref)}.`
+    }
+    if (ref.role === 'lastFrame') {
+      return `End frame = ${ref.tag} (${ref.path}): ${continuityReferencePurpose(ref)}.`
+    }
+    if (ref.role === 'identity' || ref.role === 'wardrobe') {
+      return `${ref.tag} = ${ref.path}: ${continuityReferencePurpose(ref)}. Ignore its studio background.`
+    }
+    return `${ref.tag} = ${ref.path}: ${continuityReferencePurpose(ref)}.`
+  })
   for (const card of cards) {
     const target = cardTarget(scene, card)
     if (card.notes.trim()) lines.push(`${card.role} instructions${target ? ` for ${target}` : ''}: ${card.notes.trim()}`)
@@ -79,6 +96,22 @@ export function continuityPromptLines(scene: Scene, shot: Shot): string[] {
     if (!knownIds.has(id)) lines.push(`[EDIT: replace missing continuity card ${id}.]`)
   }
   return lines
+}
+
+export function identityLockLines(scene: Scene, shot: Shot): string[] {
+  const byTarget = new Map<string, { tags: string[]; hasIdentity: boolean }>()
+  for (const ref of continuityAssignments(scene, shot)) {
+    if ((ref.role !== 'identity' && ref.role !== 'wardrobe') || !ref.target || ref.target.startsWith('[EDIT:')) continue
+    const entry = byTarget.get(ref.target) ?? { tags: [], hasIdentity: false }
+    if (!entry.tags.includes(ref.tag)) entry.tags.push(ref.tag)
+    if (ref.role === 'identity') entry.hasIdentity = true
+    byTarget.set(ref.target, entry)
+  }
+  return [...byTarget.entries()].map(([target, { tags, hasIdentity }]) =>
+    hasIdentity
+      ? `Keep ${target}'s face, hair and wardrobe identical to ${tags.join(' and ')} in every frame.`
+      : `Keep ${target}'s wardrobe identical to ${tags.join(' and ')} in every frame.`
+  )
 }
 
 export function findShotOrDraft(scene: Scene | undefined, shotId: string | null | undefined): Shot | undefined {
