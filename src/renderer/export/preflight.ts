@@ -1,4 +1,4 @@
-import { subjectLabel } from '@engine/cinematography'
+import { cinematographyPreflightWarnings, subjectLabel } from '@engine/cinematography'
 import { markDepartureTime } from '@engine/evaluate'
 import { shotFrameTiming } from '@engine/frame-timing'
 import { checkModelFootSliding } from '@engine/model-animation'
@@ -67,6 +67,9 @@ export async function prepareShotExports(
     }
     if (marcos && shotReelBrief(scene, shot).voice.length > 0 && excludesVoiceover(shot.promptSettings?.exclusions)) {
       report.warnings.push('Voiceover cues exist in locucion.srt, but shot exclusions suppress voiceover/dialogue in prompt.txt.')
+    }
+    if (marcos) {
+      report.warnings.push(...cinematographyPreflightWarnings(scene, shot))
     }
     const manager = getSceneManager()
     const take = scene.blocking.find(b => b.id === shot.blockingTakeId)

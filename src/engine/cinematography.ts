@@ -1,6 +1,7 @@
 import { assetSpec, entityHeight } from './assets'
 import { ASPECT_RATIOS, PORTRAIT_FULL_HEIGHT } from './camera'
-import { markDepartureTime } from './evaluate'
+import { markDepartureTime, ShotEvaluator } from './evaluate'
+import { shotFrameTiming } from './frame-timing'
 import { GAITS } from './gaits'
 import { Path } from './path'
 import type { Entity, Scene, Shot, ShotState } from './types'
@@ -243,4 +244,141 @@ export function locationLight(scene: Scene, environment = scene.environment): st
 
 export function shotLocationLight(scene: Scene, shot: Shot): string {
   return shot.promptSettings?.scene?.trim() || locationLight(scene, shot.environment)
+}
+
+/**
+ * Sample ShotEvaluator across the shot to catch expensive Seedance/Reels mistakes
+ * before rendering: unrealistic gait speed, >2s frozen sticks+stand shots,
+ * involuntary 9:16 head/foot cropping, and Reels/TikTok UI dead-zone intrusion.
+ */
+export function cinematographyPreflightWarnings(scene: Scene, shot: Shot): string[] {
+  const warnings: string[] = []
+  const evaluator = new ShotEvaluator(scene, shot)
+  const timing = shotFrameTiming(shot)
+
+  for (const w of evaluator.warnings()) {
+    warnings.push(
+      `Speed (${w.entityName}): ${w.verdict.kind} at ${w.verdict.impliedSpeed.toFixed(1)} m/s for gait "${w.gait}" — ${w.verdict.suggestion}`
+    )
+  }
+
+  const subjects = promptSubjects(scene, shot)
+  const samples = Math.max(6, Math.min(25, Math.ceil(timing.duration * 4) + 1))
+  const sampleTimes: number[] = []
+  for (let i = 0; i < samples; i++) {
+    sampleTimes.push(timing.lastFrameTime > 0 ? (timing.lastFrameTime * i) / (samples - 1) : 0)
+  }
+  const states = sampleTimes.map(t => evaluator.evaluate(t))
+
+  // 1) Frozen-shot check (>2s with sticks/zero-rig camera and stationary standing subjects).
+  const explicitStillness = /\b(freeze[- ]?frame|frozen|statue|motionless)\b/i.test(
+    `${shot.notes ?? ''} ${shot.promptSettings?.scene ?? ''}`
+  )
+  if (timing.duration > 2.0 && subjects.length > 0 && !explicitStillness && !(shot.vfxCues?.length)) {
+    const camLocked = (shot.camera.rig === 'sticks' || shot.camera.rigIntensity <= 0) && states.every((st) => {
+      const c0 = states[0]!.camera, c = st.camera
+      return (
+        Math.hypot(c.position.x - c0.position.x, c.position.y - c0.position.y, c.position.z - c0.position.z) < 0.002 &&
+        Math.abs(Math.atan2(Math.sin(c.pan - c0.pan), Math.cos(c.pan - c0.pan))) < 0.002 &&
+        Math.abs(c.tilt - c0.tilt) < 0.002 &&
+        Math.abs(c.focalLength - c0.focalLength) < 0.05
+      )
+    })
+    const take = scene.blocking.find(b => b.id === shot.blockingTakeId)
+    const actorsStatic = subjects.every((entity) => {
+      if (entity.sourceFile && (entity.animationSpeed ?? 1) > 0) return false
+      const track = take?.tracks.find(tr => tr.entityId === entity.id)
+      if (track?.marks.some(m => Boolean(m.motionPresetId))) return false
+      const e0 = states[0]!.entities.find(s => s.entityId === entity.id)
+      if (!e0) return true
+      return states.every((st) => {
+        const es = st.entities.find(s => s.entityId === entity.id)
+        if (!es) return true
+        const hasJoints = Object.values(es.joints ?? {}).some(v => Math.abs(v) > 0.01)
+        return (
+          es.gait === 'stand' &&
+          !hasJoints &&
+          es.visible !== false &&
+          Math.hypot(es.position.x - e0.position.x, es.position.y - e0.position.y, es.position.z - e0.position.z) < 0.01 &&
+          Math.abs(Math.atan2(Math.sin(es.heading - e0.heading), Math.cos(es.heading - e0.heading))) < 0.01
+        )
+      })
+    })
+    if (camLocked && actorsStatic) {
+      warnings.push(
+        'Static-shot risk: >2.0 s with locked sticks camera and stationary subject — add steadicam/handheld drift or actor movement so Seedance does not produce a frozen photo.'
+      )
+    }
+  }
+
+  // 2) 9:16 portrait head/foot clipping and Reels/TikTok UI dead-zone checks.
+  if (shot.aspect === '9:16') {
+    const lead =
+      subjects.find(e => e.id === shot.camera.trackEntityId) ??
+      subjects.find(e => assetSpec(e.assetId).category === 'people' || Boolean(e.sourceFile))
+    if (lead) {
+      const leadName = subjectLabel(scene, lead)
+      const h = entityHeight(lead.assetId, lead.transform.scale, lead.params)
+      const aspect = ASPECT_RATIOS[shot.aspect]
+      let headClipAt: number | undefined
+      let footClipAt: number | undefined
+      let uiZoneAt: number | undefined
+
+      for (const st of states) {
+        const e = st.entities.find(s => s.entityId === lead.id)
+        if (!e || e.visible === false) continue
+        const cam = st.camera
+        const cp = Math.cos(cam.pan), sp = Math.sin(cam.pan)
+        const ct = Math.cos(cam.tilt), stt = Math.sin(cam.tilt)
+        const dx = e.position.x - cam.position.x, dz = e.position.z - cam.position.z
+        const forward = -sp * dx - cp * dz
+        const scale = Math.tan(cam.vfov / 2)
+        const project = (heightOffset: number) => {
+          const deltaY = e.position.y + heightOffset - cam.position.y
+          const z = forward * ct + deltaY * stt
+          const divisor = Math.max(0.01, z) * scale
+          return {
+            z,
+            x: (cp * dx - sp * dz) / divisor / aspect,
+            y: (deltaY * ct - forward * stt) / divisor
+          }
+        }
+        const base = project(0)
+        const torso = project(h * 0.55)
+        const crown = project(h * PORTRAIT_FULL_HEIGHT)
+        const anchor = project(h * 0.82)
+        const visible = (2 * Math.max(0.01, torso.z) * scale) / h
+
+        if (torso.z > 0.2 && Math.abs(torso.x) < 0.9 && torso.y > -0.9 && torso.y < 0.95) {
+          if (headClipAt === undefined && visible > 0.25 && crown.y > 1.0) {
+            headClipAt = st.time
+          }
+          if (footClipAt === undefined && visible >= 0.95 && visible <= 1.45 && crown.y < 0.96 && base.y < -1.0) {
+            footClipAt = st.time
+          }
+        }
+        if (
+          uiZoneAt === undefined &&
+          anchor.z > 0.2 &&
+          Math.abs(anchor.x) <= 1 &&
+          Math.abs(anchor.y) <= 1 &&
+          ((anchor.x > 0.68 && anchor.y < 0.15 && anchor.y > -0.85) || anchor.y < -0.65)
+        ) {
+          uiZoneAt = st.time
+        }
+      }
+
+      if (headClipAt !== undefined) {
+        warnings.push(`Portrait framing (${leadName}): top of head clips past the upper 9:16 frame edge around ${headClipAt.toFixed(1)} s.`)
+      }
+      if (footClipAt !== undefined) {
+        warnings.push(`Portrait framing (${leadName}): feet clip past the lower 9:16 frame edge in a full shot around ${footClipAt.toFixed(1)} s.`)
+      }
+      if (uiZoneAt !== undefined) {
+        warnings.push(`Reels/TikTok safe-zone (${leadName}): head/chest enters the right or bottom UI overlay zone around ${uiZoneAt.toFixed(1)} s.`)
+      }
+    }
+  }
+
+  return warnings
 }
