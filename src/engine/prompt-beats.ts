@@ -11,6 +11,7 @@ type CameraBeat = {
   zoom: number
   orbit: number
   follow?: Follow
+  settle?: boolean
 }
 type ActorBeat = {
   travel?: V3
@@ -57,7 +58,13 @@ function actorBeat(a: EntityState, b: EntityState, gait: EntityState['gait'], mo
   }
 }
 
-function cameraBeat(a: ShotState, b: ShotState, lead: Entity | undefined, orbit: boolean): CameraBeat {
+function cameraBeat(
+  a: ShotState,
+  b: ShotState,
+  lead: Entity | undefined,
+  orbit: boolean,
+  previousFollow?: Follow
+): CameraBeat {
   const from = a.camera, to = b.camera
   const displacement = difference(from.position, to.position)
   const rotation = { x: angleDelta(from.pan, to.pan), y: to.tilt - from.tilt, z: angleDelta(from.roll, to.roll) }
@@ -84,7 +91,10 @@ function cameraBeat(a: ShotState, b: ShotState, lead: Entity | undefined, orbit:
   const cameraCourse = horizontal(travel)
   const paceRatio = length(cameraCourse) / length(course)
   const offset = horizontal({ x: startOffset.x + endOffset.x, y: 0, z: startOffset.z + endOffset.z })
-  if (length(course) > 0.0001 && length(offset) > 0.001 && paceRatio >= 0.35 && paceRatio <= 2.85 && direction(course, cameraCourse) > 0.8) {
+  const minPace = previousFollow ? 0.2 : 0.35
+  const maxPace = previousFollow ? 5.5 : 2.85
+  const minAlign = previousFollow ? 0.65 : 0.8
+  if (length(course) > 0.0001 && length(offset) > 0.001 && paceRatio >= minPace && paceRatio <= maxPace && direction(course, cameraCourse) > minAlign) {
     const position = direction(course, offset)
     beat.follow = position > 0.6 ? 'front' : position < -0.6 ? 'behind' : 'side'
   }
@@ -176,7 +186,7 @@ export function promptBeats(
     const beat: Beat = {
       start,
       end: end === lastFrameTime ? duration : end,
-      camera: cameraBeat(a, b, lead, orbit),
+      camera: cameraBeat(a, b, lead, orbit, beats.at(-1)?.camera.follow),
       actors: subjects.map(subject => actorBeat(
         a.entities.find(e => e.entityId === subject.id)!,
         b.entities.find(e => e.entityId === subject.id)!,
@@ -194,7 +204,16 @@ export function promptBeats(
     previous = beat
     a = b
   }
-  return mergeShortBeats(beats, new Set([...authored, duration]), Boolean(shot.camera.movePresetId))
+  const merged = mergeShortBeats(beats, new Set([...authored, duration]), Boolean(shot.camera.movePresetId))
+  const leadIndex = lead ? subjects.findIndex(s => s.id === lead.id) : -1
+  for (let i = 1; i < merged.length; i++) {
+    const prev = merged[i - 1]!, cur = merged[i]!
+    const leadActor = leadIndex >= 0 ? cur.actors[leadIndex] : undefined
+    if (prev.camera.follow && cur.camera.travel && !cur.camera.follow && !cur.camera.orbit && !leadActor?.travel) {
+      cur.camera.settle = true
+    }
+  }
+  return merged
 }
 
 const TRAVEL_VERBS: Partial<Record<EntityState['gait'], string>> = {

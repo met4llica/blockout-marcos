@@ -1,5 +1,8 @@
 import { assetSpec, entityHeight } from './assets'
 import { ASPECT_RATIOS, PORTRAIT_FULL_HEIGHT } from './camera'
+import { markDepartureTime } from './evaluate'
+import { GAITS } from './gaits'
+import { Path } from './path'
 import type { Entity, Scene, Shot, ShotState } from './types'
 
 export function promptSubjects(scene: Scene, shot: Shot): Entity[] {
@@ -101,6 +104,34 @@ const GAIT_POSES: Partial<Record<ShotState['entities'][number]['gait'], string>>
 }
 
 const TRAVEL_POSES = { walk: 'walking', jog: 'jogging', run: 'running' } as const
+
+function activeTravelPose(scene: Scene, shot: Shot, entityId: string, time: number): string | undefined {
+  const track = scene.blocking.find(b => b.id === shot.blockingTakeId)?.tracks.find(t => t.entityId === entityId)
+  if (!track || track.marks.length < 2) return undefined
+  const sorted = [...track.marks].sort((a, b) => a.time - b.time)
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const from = sorted[i]!, to = sorted[i + 1]!
+    const depart = markDepartureTime(from, to)
+    const arrive = Math.max(to.time, depart + 0.001)
+    if (time < depart - 1e-6 || time >= arrive - 1e-6) continue
+    const path = new Path([from.position, ...(to.via ?? []), to.position])
+    if (path.length <= 0.01) return undefined
+    if (
+      from.poseSample && from.gait === 'stand' && from.arriveHeading !== undefined &&
+      GAITS[to.gait].travels && !to.motionPresetId && !to.attachTo && path.length <= 0.2
+    ) {
+      const heading = to.arriveHeading ?? path.headingAt(path.length)
+      const delta = heading - from.arriveHeading
+      if (Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))) >= Math.PI / 4) return undefined
+    }
+    if (to.gait === 'walk' || to.gait === 'jog' || to.gait === 'run') {
+      return TRAVEL_POSES[to.gait]
+    }
+    return undefined
+  }
+  return undefined
+}
+
 export function screenDescription(scene: Scene, shot: Shot, state: ShotState): string {
   const cam = state.camera, cp = Math.cos(cam.pan), sp = Math.sin(cam.pan), ct = Math.cos(cam.tilt), st = Math.sin(cam.tilt)
   const subjects = promptSubjects(scene, shot)
@@ -138,9 +169,10 @@ export function screenDescription(scene: Scene, shot: Shot, state: ShotState): s
     const placement = anchor.z <= 0 ? 'outside the frame behind the camera'
       : Math.abs(x) > 1 || top < -1 || bottom > 1 ? 'partially outside the frame'
         : `at the ${x < -0.33 ? 'left third' : x > 0.33 ? 'right third' : 'center'}${y < -0.33 ? ', lower third' : y > 0.33 ? ', upper third' : ''}`
-    const gait = e.gait === 'walk' || e.gait === 'jog' || e.gait === 'run'
-      ? e.speed > 0.01 && TRAVEL_POSES[e.gait]
-      : GAIT_POSES[e.gait]
+    const travelPose = (e.gait === 'walk' || e.gait === 'jog' || e.gait === 'run') && e.speed > 0.01
+      ? TRAVEL_POSES[e.gait]
+      : activeTravelPose(scene, shot, entity.id, state.time)
+    const gait = travelPose ?? (e.gait === 'walk' || e.gait === 'jog' || e.gait === 'run' ? undefined : GAIT_POSES[e.gait])
     const pose = Object.values(e.joints ?? {}).some(value => Math.abs(value) > 0.01) ? 'in the reference pose' : gait
     return `${size.charAt(0).toUpperCase()+size.slice(1)} ${angle} view with a ${cam.focalLength.toFixed(0)}mm lens. ${subjectLabel(scene, entity)} is ${[pose, facing, placement].filter(Boolean).join(', ')}.`
   }).join(' ')

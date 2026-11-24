@@ -338,3 +338,29 @@ it('guards @Video1 against grey-box placeholder appearance and maps silhouette c
     'Silhouette color map in @Video1: blue figure = MARCOS, red figure = RIVAL (for subject identification only; never copy those placeholder colors).'
   )
 })
+
+it('describes active walk pose at t=0 with easeOut and labels post-walk camera glide as Camera settle', () => {
+  const scene = createScene(1), shot = scene.shots[0]!
+  shot.duration = 5
+  const actor = createEntity('person.man', 'Actor', { x: 0, y: 0, z: -6 })
+  actor.label = { text: 'MARCOS', color: '#3b82f6' }
+  actor.transform.rotationY = Math.PI
+  scene.entities.push(actor)
+  // First mark has gait 'stand' (default MCP first mark) and easeOut 0.25, departing immediately into a walk.
+  const m0 = createActorMark({ x: 0, y: 0, z: -6 }, 0, 'stand')
+  const m1 = createActorMark({ x: 0, y: 0, z: -2 }, 3.8, 'walk')
+  scene.blocking[0]!.tracks.push({ entityId: actor.id, marks: [m0, m1] })
+  // Camera leads from 0..3.8s and continues gliding until 4.6s to settle after actor stops.
+  shot.camera.marks = [
+    createCameraMark({ x: 0, y: 1.5, z: -3 }, 0, 0, -0.05, 35),
+    createCameraMark({ x: 0, y: 1.5, z: 1 }, 3.8, 0, -0.05, 35),
+    createCameraMark({ x: 0, y: 1.5, z: 1.35 }, 4.6, 0, -0.05, 35)
+  ]
+
+  const prompt = generateMarcosPrompt(scene, shot)
+  // At t=0 Start on, MARCOS is already described as walking despite easeOut speed=0 at u=0.
+  expect(prompt).toMatch(/Start on: [^\n]*MARCOS is walking/)
+  // Post-walk glide 3.8-4.6 s is labeled Camera settle instead of generic Moving camera.
+  expect(prompt).toContain('3.8-4.6 s | Camera settle / MARCOS pauses')
+  expect(prompt).toContain('The camera gently glides to a settle.')
+})

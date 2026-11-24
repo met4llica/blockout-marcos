@@ -62,7 +62,7 @@ export function generateMarcosPrompt(scene: Scene, shot: Shot, reference: string
 
   for (const [index, { start, end, camera }] of beats.entries()) {
     const a = evaluator.evaluate(start), b = evaluator.evaluate(Math.min(end, timing.lastFrameTime))
-    const cameraLabel = camera.follow ? 'Tracking shot' : camera.travel ? preset?.name || 'Moving camera' : camera.turn ? 'Reframe' : camera.zoom ? 'Zoom' : 'Locked-off'
+    const cameraLabel = camera.follow ? 'Tracking shot' : camera.settle ? 'Camera settle' : camera.travel ? preset?.name || 'Moving camera' : camera.turn ? 'Reframe' : camera.zoom ? 'Zoom' : 'Locked-off'
     let movement = 'The camera holds its position and angle'
     if (camera.orbit) {
       movement = `The camera orbits ${Math.round(Math.abs(camera.orbit) * 180 / Math.PI)}° ${camera.orbit < 0 ? 'right' : 'left'} around ${leadName}`
@@ -72,6 +72,8 @@ export function generateMarcosPrompt(scene: Scene, shot: Shot, reference: string
       movement = `The camera leads ${leadName} from the front, travelling ahead of the subject`
     } else if (camera.follow === 'side') {
       movement = `The camera tracks alongside ${leadName}, parallel to the direction of travel`
+    } else if (camera.settle) {
+      movement = 'The camera gently glides to a settle'
     } else if (camera.travel) {
       movement = 'The camera travels along the reference path'
     } else if (camera.turn) {
