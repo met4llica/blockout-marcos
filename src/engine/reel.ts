@@ -5,6 +5,51 @@ import { sceneFrameTiming, shotFrameTiming } from './frame-timing'
 import type { AspectId, ContinuityCard, ContinuityRole, ReelLayer, Scene, Shot, TimedReelText } from './types'
 
 export const MARCOS_GUIDES = { first: 'guia_primer_cuadro.png', last: 'guia_ultimo_cuadro.png' }
+export const MARCOS_STRIP_GUIDE = 'guia_tira_480p.jpg'
+
+export function stripCellDims(aspect: AspectId): { width: number; height: number } {
+  const width = Math.max(2, Math.round((480 * ASPECT_RATIOS[aspect]) / 2) * 2)
+  return { width, height: 480 }
+}
+
+export function stripSampleTimes(scene: Scene, shot: Shot, count = 6): number[] {
+  const n = Math.max(2, Math.trunc(count))
+  const { frameCount, lastFrameTime } = shotFrameTiming(shot)
+  if (frameCount <= 1 || lastFrameTime <= 0) return Array.from({ length: n }, () => 0)
+  const snapFrame = (t: number): number =>
+    Math.min(lastFrameTime, Math.max(0, Math.round(t * shot.fps) / shot.fps))
+  const slots = Array.from({ length: n }, (_, i) => snapFrame((lastFrameTime * i) / (n - 1)))
+
+  const take = scene.blocking.find(b => b.id === shot.blockingTakeId)
+  const critical = [
+    ...(shot.vfxCues?.map(c => c.time) ?? []),
+    ...(take?.tracks.flatMap(tr => tr.marks.filter(m => m.visible !== undefined).map(m => m.time)) ?? []),
+    ...(take?.tracks.flatMap(tr => tr.marks.map(m => m.time)) ?? []),
+    ...shot.camera.marks.map(m => m.time)
+  ]
+    .map(snapFrame)
+    .filter(t => t > 0 && t < lastFrameTime)
+
+  const maxShift = (lastFrameTime / (n - 1)) * 0.45
+  const claimed = new Set<number>()
+  for (const target of critical) {
+    let bestSlot = -1
+    let bestDist = Infinity
+    for (let k = 1; k < n - 1; k++) {
+      if (claimed.has(k)) continue
+      const dist = Math.abs(slots[k]! - target)
+      if (dist <= maxShift && target > slots[k - 1]! + 1e-6 && target < slots[k + 1]! - 1e-6 && dist < bestDist) {
+        bestDist = dist
+        bestSlot = k
+      }
+    }
+    if (bestSlot > 0) {
+      slots[bestSlot] = target
+      claimed.add(bestSlot)
+    }
+  }
+  return slots
+}
 export const emptyReel = (): ReelLayer => ({ hook: '', texts: [], voice: [], music: '', ambience: '' })
 export function wordsPerSecond(cue: TimedReelText): number {
   return cue.text.trim() ? cue.text.trim().split(/\s+/u).length / Math.max(0.001, cue.end - cue.start) : 0

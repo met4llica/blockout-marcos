@@ -149,3 +149,23 @@ it('computes even-dimensioned variantEdgeDims for FFmpeg edge decoding across as
   expect(variantEdgeDims('16:9', 540)).toEqual({ width: 540, height: 304 })
   expect(variantEdgeDims('2.39:1', 541)).toEqual({ width: 542, height: 226 })
 })
+
+it('builds 6-cell 270x480 temporal strip dimensions and snaps interior slots to critical cues', async () => {
+  const { MARCOS_STRIP_GUIDE, stripCellDims, stripSampleTimes } = await import('@engine/reel')
+  expect(MARCOS_STRIP_GUIDE).toBe('guia_tira_480p.jpg')
+  expect(stripCellDims('9:16')).toEqual({ width: 270, height: 480 })
+  expect(stripCellDims('16:9')).toEqual({ width: 854, height: 480 })
+
+  const scene = createProject('strip').scenes[0]!, shot = scene.shots[0]!
+  shot.duration = 5
+  shot.fps = 24
+  shot.vfxCues = [
+    { id: 'hit', kind: 'flash', time: 2.0, duration: 0.16, position: { x: 0, y: 1.2, z: -3 }, seed: 1 }
+  ]
+  const times = stripSampleTimes(scene, shot, 6)
+  expect(times).toHaveLength(6)
+  expect(times[0]).toBe(0)
+  expect(times[5]).toBeCloseTo(119 / 24, 6)
+  expect(times).toContain(2.0)
+  expect(times).toEqual([...times].sort((a, b) => a - b))
+})

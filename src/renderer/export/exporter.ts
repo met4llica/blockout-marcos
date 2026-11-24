@@ -11,7 +11,7 @@ import { ASPECT_RATIOS } from '@engine/camera'
 import { MARCOS_REFERENCE_PURPOSE } from '@engine/prompt-marcos'
 import { sceneFrameTiming, shotFrameTiming } from '@engine/frame-timing'
 import { packageReadme, type PackageFile } from '@engine/package-readme'
-import { toSrt, sceneCues, emptyReel, shotReelBrief, continuityAssignments, continuityReferencePurpose, MARCOS_GUIDES } from '@engine/reel'
+import { toSrt, sceneCues, emptyReel, shotReelBrief, continuityAssignments, continuityReferencePurpose, MARCOS_GUIDES, MARCOS_STRIP_GUIDE, stripCellDims, stripSampleTimes } from '@engine/reel'
 import { getProfile, BUILTIN_PROFILES, type GeneratorProfile } from '@engine/profiles'
 import { ShotEvaluator } from '@engine/evaluate'
 import type { ProjectDoc, Scene, Shot } from '@engine/types'
@@ -395,6 +395,34 @@ async function exportShotPackage(opts: ExportOptions, sceneJob?: SceneShotExport
     await write(`stills/${sanitize(shot.name)}_topdown.png`, await canvasPng(canvas), 'Top-down blocking diagram.')
 
     if (marcos) {
+      const stripTimes = stripSampleTimes(scene, shot, 6)
+      const cell = stripCellDims(shot.aspect)
+      const pad = 6, captionH = 34
+      const stripCanvas = document.createElement('canvas')
+      stripCanvas.width = stripTimes.length * cell.width + (stripTimes.length - 1) * pad
+      stripCanvas.height = cell.height + captionH
+      const stripCtx = stripCanvas.getContext('2d')!
+      stripCtx.fillStyle = '#141416'
+      stripCtx.fillRect(0, 0, stripCanvas.width, stripCanvas.height)
+      canvas.width = cell.width
+      canvas.height = cell.height
+      for (const [col, t] of stripTimes.entries()) {
+        if (isCancelled()) return { ok: false, error: 'cancelled' }
+        manager.renderFrameAt(renderer, t, cell.width, cell.height, 'clean', { showLabels: opts.labels === 'on' })
+        const x = col * (cell.width + pad)
+        stripCtx.drawImage(canvas, x, 0, cell.width, cell.height)
+        stripCtx.fillStyle = '#ececf1'
+        stripCtx.font = '600 14px sans-serif'
+        stripCtx.fillText(`${t.toFixed(2)}s · f${Math.round(t * shot.fps)}`, x + 8, cell.height + 22)
+      }
+      const stripBlob = await new Promise<Blob | null>(r => stripCanvas.toBlob(r, 'image/jpeg', 0.92))
+      if (!stripBlob) throw new Error('480p strip guide encoding failed.')
+      await write(
+        MARCOS_STRIP_GUIDE,
+        await stripBlob.arrayBuffer(),
+        `6-frame 480p temporal control strip (${cell.width}x${cell.height} per cell) with timestamps.`
+      )
+
       const reel = shotReelBrief(scene, shot)
       await write('textos.srt', toSrt(reel.texts, timing.duration), 'Timed on-screen text.')
       await write('locucion.srt', toSrt(reel.voice, timing.duration), 'Timed voiceover text.')
