@@ -316,3 +316,25 @@ it('describes standing people with natural breathing and weight shift unless exp
   const frozen = generateMarcosPrompt(scene, shot)
   expect(frozen).toContain('MARCOS holds')
 })
+
+it('guards @Video1 against grey-box placeholder appearance and maps silhouette colors only when 2+ characters share the shot', () => {
+  const scene = createScene(1), shot = scene.shots[0]!
+  const hero = createEntity('person.man', 'Hero', { x: -0.6, y: 0, z: -3 })
+  hero.label = { text: 'MARCOS', color: '#3b82f6' }
+  scene.entities.push(hero)
+
+  const soloPrompt = generateMarcosPrompt(scene, shot)
+  expect(soloPrompt).toContain(
+    '@Video1 = reference.mp4: camera movement, framing, subject position and timing only. Do not copy its placeholder mannequin, grey-box buildings, flat surfaces or darkness.'
+  )
+  expect(soloPrompt).not.toContain('Silhouette color map in @Video1:')
+
+  const rival = createEntity('person.man', 'Rival', { x: 0.6, y: 0, z: -3 })
+  rival.label = { text: 'RIVAL', color: '#e5484d' }
+  scene.entities.push(rival)
+
+  const duoPrompt = generateMarcosPrompt(scene, shot)
+  expect(duoPrompt).toContain(
+    'Silhouette color map in @Video1: blue figure = MARCOS, red figure = RIVAL (for subject identification only; never copy those placeholder colors).'
+  )
+})

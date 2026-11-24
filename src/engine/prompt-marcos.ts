@@ -1,5 +1,5 @@
 import { CAMERA_MOVE_PRESETS } from './camera-moves'
-import { promptSubjects, screenDescription, shotLocationLight, subjectLabel } from './cinematography'
+import { promptSubjects, screenDescription, shotLocationLight, subjectLabel, subjectSilhouetteMapLine } from './cinematography'
 import { ShotEvaluator } from './evaluate'
 import { shotFrameTiming } from './frame-timing'
 import { actorActions, promptBeats } from './prompt-beats'
@@ -8,7 +8,7 @@ import { continuityAssignments, continuityPromptLines, shotReelBrief } from './r
 import type { Scene, Shot } from './types'
 
 export const MARCOS_REFERENCE = 'reference.mp4'
-export const MARCOS_REFERENCE_PURPOSE = 'camera movement, framing, subject blocking and timing only'
+export const MARCOS_REFERENCE_PURPOSE = 'camera movement, framing, subject position and timing only'
 
 function seconds(time: number): string {
   return Math.abs(time - Math.round(time * 10) / 10) < 1e-6 ? time.toFixed(1) : time.toFixed(3)
@@ -50,9 +50,13 @@ export function generateMarcosPrompt(scene: Scene, shot: Shot, reference: string
   const reel = shotReelBrief(scene, shot)
   const references = continuityAssignments(scene, shot).length ? [] : [shot.promptSettings?.references?.trim() ||
     (names.length ? names.map((name, i) => `@Image${i + 1} = [EDIT: reference file for ${name}]; defines identity, wardrobe and appearance only.`).join('\n') : '@Image1 = [EDIT: scene appearance reference].')]
+  const silhouetteMap = reference ? subjectSilhouetteMapLine(scene, shot) : undefined
   const lines = [title, `Target output: one ${seconds(timing.duration)}-second live-action reel, ${shot.aspect}, one continuous shot.`,
     'Reference assignments',
-    reference ? `@Video1 = ${reference}: ${MARCOS_REFERENCE_PURPOSE}. Do not copy placeholder appearance.` : '[EDIT: attach a motion reference as @Video1.]',
+    reference
+      ? `@Video1 = ${reference}: ${MARCOS_REFERENCE_PURPOSE}. Do not copy its placeholder mannequin, grey-box buildings, flat surfaces or darkness.`
+      : '[EDIT: attach a motion reference as @Video1.]',
+    ...(silhouetteMap ? [silhouetteMap] : []),
     ...continuity, ...references, 'Scene', shotLocationLight(scene, shot)]
   if (reel.hook) lines.push(`Opening hook (creative direction): ${reel.hook}`)
 

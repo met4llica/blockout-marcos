@@ -41,6 +41,55 @@ export function exportEntityTint(
   return characterSubjects.some(e => e.id === entity.id) ? raw : null
 }
 
+export function describeTintColor(hex: string): string {
+  const lower = hex.trim().toLowerCase()
+  const named: Record<string, string> = {
+    '#3b82f6': 'blue',
+    '#e5484d': 'red',
+    '#46a758': 'green',
+    '#f5a524': 'amber',
+    '#a855f7': 'purple',
+    '#ec4899': 'pink',
+    '#14b8a6': 'teal',
+    '#f97316': 'orange'
+  }
+  if (named[lower]) return named[lower]!
+  const m = lower.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/)
+  if (!m) return lower
+  const raw = m[1]!
+  const full = raw.length === 3 ? raw.split('').map(c => c + c).join('') : raw
+  const r = parseInt(full.slice(0, 2), 16) / 255
+  const g = parseInt(full.slice(2, 4), 16) / 255
+  const b = parseInt(full.slice(4, 6), 16) / 255
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min
+  const l = (max + min) / 2
+  if (d < 0.12) return l > 0.8 ? 'white' : l < 0.2 ? 'black' : 'grey'
+  let h = 0
+  if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60
+  else if (max === g) h = ((b - r) / d + 2) * 60
+  else h = ((r - g) / d + 4) * 60
+  if (h < 18 || h >= 345) return 'red'
+  if (h < 42) return 'orange'
+  if (h < 68) return 'yellow'
+  if (h < 160) return 'green'
+  if (h < 195) return 'teal'
+  if (h < 255) return 'blue'
+  if (h < 295) return 'purple'
+  return 'pink'
+}
+
+export function subjectSilhouetteMapLine(scene: Scene, shot: Shot): string | undefined {
+  const tinted = promptSubjects(scene, shot)
+    .map(entity => ({
+      entity,
+      tint: exportEntityTint(scene, shot, entity, false)
+    }))
+    .filter((item): item is { entity: Entity; tint: string } => Boolean(item.tint))
+  if (tinted.length < 2) return undefined
+  const pairs = tinted.map(({ entity, tint }) => `${describeTintColor(tint)} figure = ${subjectLabel(scene, entity)}`)
+  return `Silhouette color map in @Video1: ${pairs.join(', ')} (for subject identification only; never copy those placeholder colors).`
+}
+
 export function subjectLabel(scene: Scene, entity: Entity): string {
   const label = entity.label?.text || entity.name
   const peers = scene.entities.filter(e => (e.label?.text || e.name) === label)
