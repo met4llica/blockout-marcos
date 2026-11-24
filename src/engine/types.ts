@@ -214,6 +214,8 @@ export interface ShotVariant { id: string; name: string; path: string }
 export interface Shot {
   /** Source of the starting pose when this shot was created as a continuation. */
   continuationOf?: string
+  /** Per-entity clip phase offsets (seconds) carried across continuation cuts. */
+  modelAnimationOffsets?: Record<string, number>
   variants?: ShotVariant[]
   activeVariantId?: string
   spliceNotes?: string

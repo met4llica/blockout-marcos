@@ -1,5 +1,6 @@
 import { assetSpec } from './assets'
 import { markDepartureTime, ShotEvaluator } from './evaluate'
+import { humanizeClipName } from './model-animation'
 import { MOTION_PRESETS } from './motions'
 import type { ActorMark, Entity, EntityState, MarkBase, Scene, Shot, ShotState, V3 } from './types'
 
@@ -210,17 +211,25 @@ export function actorActions(
   return beats.map((beat, index) => beat.actors.map((actor, i) => {
     const name = names[i]!
     const previous = beats[index - 1]?.actors[i]
+    const subject = subjects?.[i]
+    const hasActiveClip = Boolean(subject?.sourceFile && (subject.animationSpeed ?? 1) > 0)
     if (actor.motion) return `${name} performs ${actor.motion}`
     if (actor.travel) {
       const prior = previousTravel.get(i)
       previousTravel.set(i, actor.travel)
+      if (hasActiveClip && subject?.animationClip) {
+        const clipLabel = humanizeClipName(subject.animationClip)
+        return prior && direction(prior, actor.travel) < -0.5
+          ? `${name} reverses direction while performing ${clipLabel}`
+          : `${name} moves (${clipLabel})`
+      }
       const verb = TRAVEL_VERBS[actor.gait ?? 'stand'] ?? 'moves'
       return prior && direction(prior, actor.travel) < -0.5 ? `${name} reverses direction and ${verb}` : `${name} ${verb}`
     }
     if (actor.turn) return `${name} turns in place${actor.pose ? ' and changes pose' : ''}`
     if (actor.pose) return `${name} changes pose`
+    if (hasActiveClip) return `${name} performs ${humanizeClipName(subject?.animationClip)}`
     if (previous?.travel || previous?.turn || previous?.motion || previous?.pose) return `${name} pauses`
-    const subject = subjects?.[i]
     const isPerson = subject ? assetSpec(subject.assetId).category === 'people' : false
     if (isPerson && (actor.idleGait ?? 'stand') === 'stand' && !explicitStillness) {
       return `${name} stands with natural breathing and subtle weight shift`

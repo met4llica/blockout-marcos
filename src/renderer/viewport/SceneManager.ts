@@ -29,6 +29,7 @@ import {
 } from '@engine/camera'
 import { entityHeight } from '@engine/assets'
 import { exportEntityTint } from '@engine/cinematography'
+import { effectiveModelAnimationOffset } from '@engine/model-animation'
 import { headingOf } from '@engine/path'
 import { CAMERA_MOVE_PRESETS } from '@engine/camera-moves'
 import { continuationCameraSpecs } from '@engine/shot-continuation'
@@ -59,6 +60,7 @@ interface EntityVisual {
   modelFolder?: string | null
   modelLoad?: Promise<void>
   animation?: ModelAnimation
+  measuredHeight?: number
 }
 
 export type RenderPass = 'clean' | 'depth' | 'normal'
@@ -394,7 +396,8 @@ export class SceneManager {
     }
     for (const entity of wanted.values()) {
       const existing = this.visuals.get(entity.id)
-      if (!existing || existing.entity.assetId !== entity.assetId || existing.entity.params !== entity.params ||
+      const rebuildBuilt = !entity.sourceFile && existing?.entity.params !== entity.params
+      if (!existing || existing.entity.assetId !== entity.assetId || rebuildBuilt ||
         existing.entity.sourceFile !== entity.sourceFile ||
         (entity.sourceFile && existing.modelFolder !== s.projectFolder)) {
         if (existing) this.removeEntityVisual(existing)
@@ -589,6 +592,25 @@ export class SceneManager {
     return this.visuals.get(entityId)?.animation?.names() ?? []
   }
 
+  async measuredModelHeight(entityId: string): Promise<number | undefined> {
+    const visual = this.visuals.get(entityId)
+    await visual?.modelLoad
+    return this.visuals.get(entityId)?.measuredHeight
+  }
+
+  modelRootMotion(entityId: string): { clipName: string; rootSpeed: number } | undefined {
+    const visual = this.visuals.get(entityId)
+    if (!visual?.animation) return undefined
+    const info = visual.animation.rootMotion(visual.entity)
+    visual.animation.seek(
+      visual.entity,
+      this.currentState().time,
+      this.entityHasTrack(entityId),
+      effectiveModelAnimationOffset(visual.entity, this.shot)
+    )
+    return info
+  }
+
   private async loadCustomModel(visual: EntityVisual): Promise<void> {
     const { modelFolder: folder, entity: { id, sourceFile: rel } } = visual
     if (!folder || !rel) return
@@ -637,6 +659,12 @@ export class SceneManager {
       })
       const stage = new THREE.Group()
       stage.add(model)
+      model.updateMatrixWorld(true)
+      const bounds = new THREE.Box3().setFromObject(model)
+      const measured = Number((bounds.max.y - bounds.min.y).toFixed(4))
+      if (Number.isFinite(measured) && measured > 0.05) {
+        visual.measuredHeight = measured
+      }
       visual.root.add(stage)
       if (clips.length > 0) {
         const used = new Set<string>()
@@ -648,7 +676,12 @@ export class SceneManager {
           if (clip.name !== unique) clip.name = unique
         })
         visual.animation = new ModelAnimation(stage, model, clips)
-        visual.animation.seek(visual.entity, this.currentState().time, this.entityHasTrack(id))
+        visual.animation.seek(
+          visual.entity,
+          this.currentState().time,
+          this.entityHasTrack(id),
+          effectiveModelAnimationOffset(visual.entity, this.shot)
+        )
       }
     } catch (e) {
       if (!this.disposed && this.visuals.get(id) === visual) {
@@ -2134,7 +2167,12 @@ export class SceneManager {
     for (const es of state.entities) {
       const visual = this.visuals.get(es.entityId)
       if (!visual) continue
-      visual.animation?.seek(visual.entity, t, this.entityHasTrack(es.entityId))
+      visual.animation?.seek(
+        visual.entity,
+        t,
+        this.entityHasTrack(es.entityId),
+        effectiveModelAnimationOffset(visual.entity, this.shot)
+      )
       // An active gizmo drag owns this object's transform — re-applying the
       // evaluator pose every frame would freeze the drag in place. Same for
       // every member of a live group drag and a puppeteered recording target.

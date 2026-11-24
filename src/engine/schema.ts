@@ -185,6 +185,13 @@ export function validateProject(doc: unknown): ValidationIssue[] {
           (typeof reference.path !== 'string' || normalizeProjectRelativePath(reference.path) === null)) {
           err(`scenes[${i}].shots[${j}].referenceVideo.path`, 'must be a relative path inside the project')
         }
+        const offsets = shot.modelAnimationOffsets
+        if (offsets !== undefined && (
+          typeof offsets !== 'object' || offsets === null || Array.isArray(offsets) ||
+          !Object.values(offsets).every((v) => typeof v === 'number' && Number.isFinite(v))
+        )) {
+          err(`scenes[${i}].shots[${j}].modelAnimationOffsets`, 'must map entity ids to finite numbers')
+        }
       })
     }
     if (Array.isArray(scene.drafts)) {

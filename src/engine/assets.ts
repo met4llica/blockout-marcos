@@ -282,9 +282,12 @@ export function assetSpec(assetId: string): AssetSpec {
   }
 }
 
-/** World-space height of an entity (asset height × entity scale × height param). */
+/** World-space height of an entity (measured or catalog height × entity scale × height param). */
 export function entityHeight(assetId: string, scale: number, params?: Record<string, number | string>): number {
   const spec = assetSpec(assetId)
+  const baseHeight = typeof params?.measuredHeight === 'number' && params.measuredHeight > 0.05
+    ? params.measuredHeight
+    : spec.height
   const heightParam = typeof params?.height === 'number' ? params.height : 1
-  return spec.height * scale * heightParam
+  return baseHeight * scale * heightParam
 }

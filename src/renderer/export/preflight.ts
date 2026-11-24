@@ -1,10 +1,15 @@
+import { subjectLabel } from '@engine/cinematography'
+import { markDepartureTime } from '@engine/evaluate'
 import { shotFrameTiming } from '@engine/frame-timing'
+import { checkModelFootSliding } from '@engine/model-animation'
+import { Path } from '@engine/path'
 import type { GeneratorProfile } from '@engine/profiles'
 import { generatePrompt } from '@engine/prompt'
 import { excludesVoiceover, MARCOS_REFERENCE } from '@engine/prompt-marcos'
 import { continuityAssignments, imageGuidePrompt, shotReelBrief } from '@engine/reel'
 import { sanitizeName } from '@engine/strings'
 import type { Scene, Shot } from '@engine/types'
+import { getSceneManager } from './scene-access'
 
 export interface ShotPreflight {
   shotId: string
@@ -62,6 +67,37 @@ export async function prepareShotExports(
     }
     if (marcos && shotReelBrief(scene, shot).voice.length > 0 && excludesVoiceover(shot.promptSettings?.exclusions)) {
       report.warnings.push('Voiceover cues exist in locucion.srt, but shot exclusions suppress voiceover/dialogue in prompt.txt.')
+    }
+    const manager = getSceneManager()
+    const take = scene.blocking.find(b => b.id === shot.blockingTakeId)
+    if (manager && take) {
+      for (const track of take.tracks) {
+        if (track.marks.length === 0) continue
+        const entity = scene.entities.find(e => e.id === track.entityId)
+        if (!entity?.sourceFile) continue
+        const rootInfo = manager.modelRootMotion(entity.id)
+        if (!rootInfo) continue
+        const sorted = [...track.marks].sort((a, b) => a.time - b.time)
+        const legSpeeds: number[] = []
+        if (sorted.length === 1) {
+          legSpeeds.push(0)
+        } else {
+          for (let i = 0; i < sorted.length - 1; i++) {
+            const from = sorted[i]!, to = sorted[i + 1]!
+            const depart = markDepartureTime(from, to)
+            const dt = Math.max(0.001, to.time - depart)
+            const len = new Path([from.position, ...(to.via ?? []), to.position]).length
+            legSpeeds.push(len / dt)
+          }
+        }
+        const sliding = checkModelFootSliding({
+          subjectName: subjectLabel(scene, entity),
+          clipName: rootInfo.clipName,
+          clipRootSpeed: rootInfo.rootSpeed,
+          legSpeeds
+        })
+        if (sliding) report.warnings.push(sliding)
+      }
     }
     return { report, cleanVideo, prompt, imagePrompt }
   }))

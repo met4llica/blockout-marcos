@@ -29,7 +29,7 @@ export class ModelAnimation {
     return this.clips.map(clip => clip.name)
   }
 
-  seek(entity: Entity, shotTime: number, hasMarks: boolean): void {
+  seek(entity: Entity, shotTime: number, hasMarks: boolean, offsetOverride?: number): void {
     const clip = selectModelClip(this.clips, entity.animationClip)
     if (!clip) return
     this.stage.position.set(0, 0, 0)
@@ -42,13 +42,36 @@ export class ModelAnimation {
         this.stage.worldToLocal(this.motionRoot.getWorldPosition(this.start))
       }
     }
-    this.mixer.setTime(modelClipTime(shotTime, clip.duration, entity.animationOffset, entity.animationSpeed))
+    const offset = offsetOverride ?? entity.animationOffset
+    this.mixer.setTime(modelClipTime(shotTime, clip.duration, offset, entity.animationSpeed))
     if (hasMarks && this.motionRoot) {
       // The blocking track owns travel. Keep the clip's vertical motion and
       // articulation, but cancel horizontal travel at the skeleton root.
       this.stage.worldToLocal(this.motionRoot.getWorldPosition(this.sample))
       this.stage.position.set(this.start.x - this.sample.x, 0, this.start.z - this.sample.z)
     }
+  }
+
+  rootMotion(entity: Entity): { clipName: string; rootSpeed: number } | undefined {
+    const clip = selectModelClip(this.clips, entity.animationClip)
+    const speed = entity.animationSpeed ?? 1
+    if (!clip || !this.motionRoot || !(clip.duration > 0.01) || speed <= 0) return undefined
+    this.stage.position.set(0, 0, 0)
+    if (clip !== this.active) {
+      this.mixer.stopAllAction()
+      this.mixer.clipAction(clip).play()
+      this.active = clip
+    }
+    const p0 = new THREE.Vector3()
+    const p1 = new THREE.Vector3()
+    this.mixer.setTime(0)
+    this.model.updateMatrixWorld(true)
+    this.stage.worldToLocal(this.motionRoot.getWorldPosition(p0))
+    this.mixer.setTime(Math.max(0, clip.duration - 1e-4))
+    this.model.updateMatrixWorld(true)
+    this.stage.worldToLocal(this.motionRoot.getWorldPosition(p1))
+    const dist = Math.hypot(p1.x - p0.x, p1.z - p0.z) * Math.max(entity.transform.scale, 0.01)
+    return { clipName: clip.name, rootSpeed: (dist / clip.duration) * speed }
   }
 
   dispose(): void {

@@ -164,6 +164,8 @@ const TOOLS = [
         sourcePath: { type: 'string', description: 'Absolute path to the model file.' },
         x: { type: 'number', description: 'X position in meters (default 0).' },
         z: { type: 'number', description: 'Z position in meters (default 0).' },
+        label: { type: 'string', description: 'Optional uppercase subject label for prompts/framing, e.g. "KNIGHT".' },
+        rotationDeg: { type: 'number', description: 'Optional heading in degrees, clockwise from above; 0 faces -Z.' },
         animationClip: { type: 'string', description: 'Clip name. Default is the first clip.' },
         animationOffset: { type: 'number', description: 'Start offset in clip seconds (default 0).' },
         animationSpeed: { type: 'number', minimum: 0, description: 'Playback rate (default 1). Zero freezes the clip.' }

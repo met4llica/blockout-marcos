@@ -3,6 +3,7 @@ import { assetSpec } from './assets'
 import type { CameraMarkSpec, CameraMoveContext } from './camera-moves'
 import { shotFrameTiming } from './frame-timing'
 import { newId } from './ids'
+import { effectiveModelAnimationOffset } from './model-animation'
 import { createActorMark, createCameraMark, createShot } from './schema'
 import { GAITS } from './gaits'
 import type { CameraState, GaitId, Scene, Shot } from './types'
@@ -94,6 +95,14 @@ export function createContinuationShot(scene: Scene, source: Shot, name: string)
   shot.aspect = source.aspect
   shot.environment = { ...(source.environment ?? scene.environment) }
   if (source.continuityIds) shot.continuityIds = [...source.continuityIds]
+  const modelOffsets: Record<string, number> = {}
+  for (const entity of scene.entities) {
+    if (!entity.sourceFile) continue
+    const baseOffset = effectiveModelAnimationOffset(entity, source)
+    const speed = entity.animationSpeed ?? 1
+    modelOffsets[entity.id] = baseOffset + time * speed
+  }
+  if (Object.keys(modelOffsets).length > 0) shot.modelAnimationOffsets = modelOffsets
 
   const mark = createCameraMark({ ...camera.position }, 0, camera.pan, camera.tilt, camera.focalLength)
   mark.roll = camera.roll

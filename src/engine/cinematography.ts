@@ -7,7 +7,10 @@ export function promptSubjects(scene: Scene, shot: Shot): Entity[] {
   const assigned = new Set(scene.continuity?.filter(c => shot.continuityIds?.includes(c.id)).map(c => c.entityId))
   return scene.entities.filter(e => {
     const category = assetSpec(e.assetId).category
-    return category !== 'environment' && (category === 'people' || e.label || assigned.has(e.id) || tracks.some(t => t.entityId === e.id))
+    const activeCustomClip = Boolean(e.sourceFile && (e.animationSpeed ?? 1) > 0)
+    return category !== 'environment' && (
+      category === 'people' || activeCustomClip || e.label || assigned.has(e.id) || tracks.some(t => t.entityId === e.id)
+    )
   })
 }
 

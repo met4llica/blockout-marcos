@@ -428,11 +428,16 @@ async function execute(action: string, params: Params): Promise<unknown> {
       requireDoc()
       const sourcePath = textParam(params, 'sourcePath')
       if (!sourcePath) throw new Error('sourcePath is required.')
+      const label = textParam(params, 'label')?.trim()
+      const rotationDeg = numberParam(params, 'rotationDeg')
       const entityId = await importModel(sourcePath, {
         x: numberParam(params, 'x') ?? 0,
         y: 0,
         z: numberParam(params, 'z') ?? 0
-      }, modelAnimationParams(params))
+      }, modelAnimationParams(params), {
+        ...(label ? { label } : {}),
+        ...(rotationDeg !== undefined ? { rotationY: toRad(rotationDeg) } : {})
+      })
       return { entityId, animationClips: (await getSceneManager()?.modelClips(entityId)) ?? [] }
     }
 
