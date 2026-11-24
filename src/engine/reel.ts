@@ -1,7 +1,8 @@
+import { ASPECT_RATIOS } from './camera'
 import { screenDescription, shotLocationLight, subjectLabel } from './cinematography'
 import { ShotEvaluator } from './evaluate'
 import { sceneFrameTiming, shotFrameTiming } from './frame-timing'
-import type { ContinuityCard, ContinuityRole, ReelLayer, Scene, Shot, TimedReelText } from './types'
+import type { AspectId, ContinuityCard, ContinuityRole, ReelLayer, Scene, Shot, TimedReelText } from './types'
 
 export const MARCOS_GUIDES = { first: 'guia_primer_cuadro.png', last: 'guia_ultimo_cuadro.png' }
 export const emptyReel = (): ReelLayer => ({ hook: '', texts: [], voice: [], music: '', ambience: '' })
@@ -87,6 +88,11 @@ export function findShotOrDraft(scene: Scene | undefined, shotId: string | null 
 
 export function activeVariant(shot: Shot): NonNullable<Shot['variants']>[number] | undefined {
   return shot.variants?.find(v => v.id === shot.activeVariantId)
+}
+export function variantEdgeDims(aspect: AspectId, baseWidth = 360): { width: number; height: number } {
+  const width = Math.max(2, Math.round(baseWidth / 2) * 2)
+  const height = Math.max(2, Math.round((width / ASPECT_RATIOS[aspect]) / 2) * 2)
+  return { width, height }
 }
 export function splicePair(scene: Scene, shot: Shot): [Shot,Shot] | null {
   const i = scene.shots.findIndex(s => s.id === (shot.draftOf ?? shot.id))

@@ -1,18 +1,28 @@
 import { createPortal } from 'react-dom'
 import { useEffect, useState } from 'react'
 import { useStore } from '../store'
+import { shotFrameTiming } from '@engine/frame-timing'
 import { newId } from '@engine/ids'
-import { activeVariant, findShotOrDraft, splicePair } from '@engine/reel'
+import { activeVariant, findShotOrDraft, splicePair, variantEdgeDims } from '@engine/reel'
 import { renderStillPngForTest } from '../export/exporter'
+import { getSceneManager } from '../export/scene-access'
 import type { Scene, Shot } from '@engine/types'
 function VariantEdge({shot,edge}: {shot:Shot;edge:'first'|'last'}): JSX.Element {
  const path=activeVariant(shot)?.path, folder=useStore(s=>s.projectFolder)
  const [url,setUrl]=useState(''),[error,setError]=useState('')
- useEffect(()=>{let alive=true,objectUrl='';setUrl('');setError('')
- if(path&&folder)void window.blockout.readProjectFile(folder,path).then(bytes=>{if(alive){objectUrl=URL.createObjectURL(new Blob([bytes],{type:'video/mp4'}));setUrl(objectUrl)}}).catch(e=>{if(alive)setError(String(e))})
- return ()=>{alive=false;if(objectUrl)URL.revokeObjectURL(objectUrl)}
- },[path,folder])
- return <div>{url?<video style={{width:'100%'}} src={url} muted preload="auto" onError={()=>setError('No se puede decodificar el clip')} onLoadedMetadata={e=>{e.currentTarget.currentTime=edge==='last'?Math.max(0,e.currentTarget.duration-0.001):0}}/>:<p>Sin variante activa</p>}{error&&<p role="alert">{error}</p>}</div>
+ useEffect(()=>{let alive=true;setUrl('');setError('')
+ if(path&&folder){
+  const {width,height}=variantEdgeDims(shot.aspect,540)
+  void window.blockout.exportVideoEdge(folder,path,edge,width,height).then(pixels=>{
+   if(!alive)return
+   const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height
+   canvas.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(pixels),width,height),0,0)
+   setUrl(canvas.toDataURL('image/png'))
+  }).catch(e=>{if(alive)setError(String(e))})
+ }
+ return ()=>{alive=false}
+ },[path,folder,edge,shot.aspect])
+ return <div>{url?<img alt={`Variante ${shot.name} ${edge}`} style={{width:'100%'}} src={url}/>:path?<p>Decodificando cuadro…</p>:<p>Sin variante activa</p>}{error&&<p role="alert">{error}</p>}</div>
 }
 export function VariantsInspector({scene,shot}: {scene:Scene;shot:Shot}): JSX.Element {
  const [error,setError]=useState(''),[sketch,setSketch]=useState<string[]>([]),[reviewed,setReviewed]=useState(''),[busy,setBusy]=useState(false),[open,setOpen]=useState(false)
@@ -31,11 +41,12 @@ export function VariantsInspector({scene,shot}: {scene:Scene;shot:Shot}): JSX.El
   const urls:string[]=[];setBusy(true);setError('');state.setPlaying(false)
   try{for(const [i,take] of pair.entries()){
    state.selectShot(take.id)
-   const ratio=take.aspect==='9:16'?9/16:take.aspect==='1:1'?1:take.aspect==='4:3'?4/3:take.aspect==='2.39:1'?2.39:16/9
-   const png=await renderStillPngForTest(i===0?Math.max(0,take.duration-1/take.fps):0,540,Math.round(540/ratio))
+   await getSceneManager()?.syncNow()
+   const {width,height}=variantEdgeDims(take.aspect,540)
+   const png=await renderStillPngForTest(i===0?shotFrameTiming(take).lastFrameTime:0,width,height,false)
    urls.push(URL.createObjectURL(new Blob([png],{type:'image/png'})))
   }setSketch(urls);setReviewed(shot.id);setOpen(true)}catch(e){urls.forEach(u=>URL.revokeObjectURL(u));setError(String(e))}
-  finally{if(originalShot)state.selectShot(originalShot);state.setTime(originalTime);state.setPlaying(playing);setBusy(false)}
+  finally{if(originalShot)state.selectShot(originalShot);await getSceneManager()?.syncNow();state.setTime(originalTime);state.setPlaying(playing);setBusy(false)}
  }
  const selector=(sh:Shot):JSX.Element=><select aria-label={`Variante ${sh.name}`} value={sh.activeVariantId??''} onChange={e=>change(sh.id,s=>{s.activeVariantId=e.target.value||undefined})}><option value="">Sin variante</option>{sh.variants?.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select>
  return <details className="panel-section reel-inspector"><summary>Variantes / Revisar empalmes</summary>

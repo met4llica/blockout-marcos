@@ -574,6 +574,11 @@ export class SceneManager {
     }
   }
 
+  async syncNow(): Promise<void> {
+    this.syncFromStore()
+    await this.waitForModels()
+  }
+
   async waitForModels(): Promise<void> {
     await Promise.all([...this.visuals.values()].map(visual => visual.modelLoad))
   }

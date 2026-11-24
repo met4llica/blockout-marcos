@@ -142,3 +142,10 @@ it('resolves active shots and drafts without crashing in findShotOrDraft and spl
   expect(splicePair(scene, draftFirst)).toBeNull()
   expect(splicePair(scene, draftSecond)).toEqual([first, draftSecond])
 })
+
+it('computes even-dimensioned variantEdgeDims for FFmpeg edge decoding across aspects', async () => {
+  const { variantEdgeDims } = await import('@engine/reel')
+  expect(variantEdgeDims('9:16', 540)).toEqual({ width: 540, height: 960 })
+  expect(variantEdgeDims('16:9', 540)).toEqual({ width: 540, height: 304 })
+  expect(variantEdgeDims('2.39:1', 541)).toEqual({ width: 542, height: 226 })
+})

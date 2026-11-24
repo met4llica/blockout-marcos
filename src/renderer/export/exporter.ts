@@ -492,7 +492,8 @@ export async function exportAnimatic(
   const s = useStore.getState()
   const scene = s.scene()
   const folder = s.projectFolder
-  if (!scene || !folder) return { ok: false, error: 'No scene.' }
+  const manager = getSceneManager()
+  if (!scene || !folder || !manager) return { ok: false, error: 'No scene.' }
   // Stream-copy concat requires uniform codec parameters — mixed aspects or
   // frame rates would produce a file most players choke on.
   const formats = new Set(scene.shots.map((sh) => `${sh.aspect}@${sh.fps}`))
@@ -507,8 +508,7 @@ export async function exportAnimatic(
   const clips: string[] = []
   for (const shot of scene.shots) {
     s.selectShot(shot.id)
-    // Give the SceneManager a tick to rebuild for the new shot.
-    await new Promise((r) => setTimeout(r, 50))
+    await manager.syncNow()
     const res = await exportShot({
       profileId,
       passes: { clean: true, depth: false, normal: false },
@@ -516,12 +516,18 @@ export async function exportAnimatic(
       resolution
     })
     if (!res.ok || !res.packagePath) {
-      if (originalShot) s.selectShot(originalShot)
+      if (originalShot) {
+        s.selectShot(originalShot)
+        await manager.syncNow()
+      }
       return { ok: false, error: res.error ?? 'shot export failed' }
     }
     clips.push(`${res.packagePath}/${profileId === 'seedance-2.5-marcos' ? 'reference' : `${sanitize(shot.name)}_reference`}.mp4`)
   }
-  if (originalShot) s.selectShot(originalShot)
+  if (originalShot) {
+    s.selectShot(originalShot)
+    await manager.syncNow()
+  }
 
   const out = `${folder}/exports/${sanitize(scene.name)}/animatic.mp4`
   const concat = await window.blockout.exportConcat(out, clips)
@@ -576,7 +582,7 @@ export async function exportScene(opts: ExportOptions): Promise<ExportResult> {
       const shot = scene.shots[i]!, entry = entries[i]!
       const { folder, lastFrameTime } = entry
       useStore.setState({ shotId: shot.id, time: 0, playing: false })
-      await new Promise((r) => setTimeout(r, 50))
+      await manager.syncNow()
       checkCancelled()
       const res = await exportShotPackage(opts, { packagePath: `${root}/${folder}`, totalFrames, frameOffset, prepared: prepared[i]! })
       if (!res.ok) throw new Error(res.error)
@@ -679,7 +685,7 @@ export async function exportContactSheet(): Promise<ExportResult> {
   for (let i = 0; i < scene.shots.length; i++) {
     const shot = scene.shots[i]!
     s.selectShot(shot.id)
-    await new Promise((r) => setTimeout(r, 50))
+    await manager.syncNow()
     // Render at the shot's own aspect, contain-fit into the cell — a 9:16
     // shot must show its real framing, not a 16:9 crop of it.
     const ratio = ASPECT_RATIOS[shot.aspect]
@@ -706,8 +712,10 @@ export async function exportContactSheet(): Promise<ExportResult> {
       cellY + cell.h + 26
     )
   }
-  if (originalShot) s.selectShot(originalShot)
-  await new Promise((r) => setTimeout(r, 50))
+  if (originalShot) {
+    s.selectShot(originalShot)
+    await manager.syncNow()
+  }
 
   const blob = await new Promise<Blob | null>((r) => sheet.toBlob(r, 'image/png'))
   if (!blob) return { ok: false, error: 'PNG encode failed' }
