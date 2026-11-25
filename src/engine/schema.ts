@@ -16,6 +16,7 @@ import type {
   Scene,
   ScanRef,
   Shot,
+  ShotCamera,
   V3
 } from './types'
 import { normalizeProjectRelativePath } from '../shared/portable-paths'
@@ -91,6 +92,113 @@ export function createEntity(assetId: string, name: string, position: V3): Entit
 
 export function entityForwardYawOffset(entity: Pick<Entity, 'forwardAxis'>): number {
   return entity.forwardAxis === '+Z' ? Math.PI : 0
+}
+
+/**
+ * Atomically delete one or more entities from `scene` and clean every
+ * intra-scene reference: bake world poses on widowed married children, strip
+ * deleted tracks and boarding `mark.attachTo` pointers, clear `card.entityId`
+ * on continuity cards (unassigning orphaned identity/wardrobe cards from shots
+ * and drafts), and clear camera mounts, aim-lock tracking, and
+ * `modelAnimationOffsets` across all shots, drafts, and `cameraBank` entries.
+ */
+export function deleteEntitiesFromScene(scene: Scene, entityIds: Iterable<string>): boolean {
+  const requested = new Set(entityIds)
+  if (requested.size === 0) return false
+  const existingIds = new Set(scene.entities.filter((e) => requested.has(e.id)).map((e) => e.id))
+  if (existingIds.size === 0) return false
+
+  const worldOf = (id: string, depth = 0): { x: number; y: number; z: number; rotY: number } => {
+    const e = scene.entities.find((x) => x.id === id)
+    if (!e) return { x: 0, y: 0, z: 0, rotY: 0 }
+    if (e.attachedTo && e.attachedLocal && depth < 8) {
+      const p = worldOf(e.attachedTo, depth + 1)
+      const cos = Math.cos(p.rotY)
+      const sin = Math.sin(p.rotY)
+      const l = e.attachedLocal
+      return {
+        x: p.x + l.x * cos + l.z * sin,
+        y: p.y + l.y,
+        z: p.z - l.x * sin + l.z * cos,
+        rotY: p.rotY + l.rotY
+      }
+    }
+    return { ...e.transform.position, rotY: e.transform.rotationY }
+  }
+
+  const widowedPoses = new Map<string, { x: number; y: number; z: number; rotY: number }>()
+  for (const entity of scene.entities) {
+    if (existingIds.has(entity.id)) continue
+    if (entity.attachedTo && existingIds.has(entity.attachedTo)) {
+      widowedPoses.set(entity.id, worldOf(entity.id))
+    }
+  }
+
+  scene.entities = scene.entities.filter((e) => !existingIds.has(e.id))
+  for (const entity of scene.entities) {
+    const baked = widowedPoses.get(entity.id)
+    if (baked) {
+      entity.transform.position = { x: baked.x, y: baked.y, z: baked.z }
+      entity.transform.rotationY = baked.rotY
+      delete entity.attachedTo
+      delete entity.attachedLocal
+    }
+  }
+
+  for (const take of scene.blocking) {
+    take.tracks = take.tracks.filter((t) => !existingIds.has(t.entityId))
+    for (const track of take.tracks) {
+      for (const mark of track.marks) {
+        if (mark.attachTo && existingIds.has(mark.attachTo)) {
+          delete mark.attachTo
+        }
+      }
+    }
+  }
+
+  const orphanedSubjectCardIds = new Set<string>()
+  for (const card of scene.continuity ?? []) {
+    if (card.entityId && existingIds.has(card.entityId)) {
+      delete card.entityId
+      if (card.role === 'identity' || card.role === 'wardrobe') {
+        orphanedSubjectCardIds.add(card.id)
+      }
+    }
+  }
+
+  const cleanCamera = (cam: ShotCamera): void => {
+    if (cam.mountEntityId && existingIds.has(cam.mountEntityId)) {
+      delete cam.mountEntityId
+    }
+    if (cam.trackEntityId && existingIds.has(cam.trackEntityId)) {
+      delete cam.trackEntityId
+      delete cam.trackHeight
+    }
+  }
+
+  for (const shot of [...scene.shots, ...(scene.drafts ?? [])]) {
+    cleanCamera(shot.camera)
+    for (const banked of shot.cameraBank ?? []) {
+      cleanCamera(banked.camera)
+    }
+    if (shot.modelAnimationOffsets) {
+      for (const id of existingIds) {
+        delete shot.modelAnimationOffsets[id]
+      }
+      if (Object.keys(shot.modelAnimationOffsets).length === 0) {
+        delete shot.modelAnimationOffsets
+      }
+    }
+    if (orphanedSubjectCardIds.size > 0 && shot.continuityIds) {
+      shot.continuityIds = shot.continuityIds.filter((id) => !orphanedSubjectCardIds.has(id))
+    }
+  }
+
+  return true
+}
+
+export function deleteEntityFromScene(scene: Scene, entityId: string): boolean {
+  return deleteEntitiesFromScene(scene, [entityId])
 }
 
 export function createActorMark(position: V3, time: number, gait: GaitId = 'walk'): ActorMark {

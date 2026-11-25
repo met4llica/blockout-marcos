@@ -20,7 +20,7 @@ import { ViewHelper } from 'three/examples/jsm/helpers/ViewHelper.js'
 import { DropInViewer, SceneFormat } from '@mkkellogg/gaussian-splats-3d'
 import { ShotEvaluator } from '@engine/evaluate'
 import { newId } from '@engine/ids'
-import { createCameraMark, entityForwardYawOffset } from '@engine/schema'
+import { createCameraMark, deleteEntitiesFromScene, entityForwardYawOffset } from '@engine/schema'
 import { GAITS } from '@engine/gaits'
 import {
   frameSubject as frameSubjectMath,
@@ -1427,27 +1427,9 @@ export class SceneManager {
     const s = this.currentState()
     const ids = selectedEntityIds(s.selection)
     if (ids.length === 0) return
-    const idSet = new Set(ids)
     s.mutate(ids.length > 1 ? 'delete entities' : 'delete entity', (doc) => {
       for (const scene of doc.scenes) {
-        scene.entities = scene.entities.filter((e) => !idSet.has(e.id))
-        for (const entity of scene.entities) {
-          // Widow any marriages pointing at a deleted parent.
-          if (entity.attachedTo && idSet.has(entity.attachedTo)) {
-            delete entity.attachedTo
-            delete entity.attachedLocal
-          }
-        }
-        for (const take of scene.blocking) {
-          take.tracks = take.tracks.filter((t) => !idSet.has(t.entityId))
-        }
-        // A camera mounted to a deleted entity would silently re-base its
-        // local-frame marks to world space — unmount instead.
-        for (const shot of [...scene.shots, ...(scene.drafts ?? [])]) {
-          if (shot.camera.mountEntityId && idSet.has(shot.camera.mountEntityId)) {
-            delete shot.camera.mountEntityId
-          }
-        }
+        deleteEntitiesFromScene(scene, ids)
       }
     })
     s.setSelection(null)

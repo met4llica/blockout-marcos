@@ -11,7 +11,7 @@ import { currentProjectJson, useStore } from '../store'
 import { ASSET_CATALOG, assetSpec } from '@engine/assets'
 import { SENSORS } from '@engine/camera'
 import { nextSubjectLabelColor } from '@engine/cinematography'
-import { createActorMark, createCameraMark, createProject, serializeProject } from '@engine/schema'
+import { createActorMark, createCameraMark, createProject, deleteEntityFromScene, serializeProject } from '@engine/schema'
 import { newId } from '@engine/ids'
 import { getProfile } from '@engine/profiles'
 import { renderStillPngForTest, screenshotDims, type ExportResolution } from '../export/exporter'
@@ -582,19 +582,26 @@ async function execute(action: string, params: Params): Promise<unknown> {
       let found = false
       s.mutate('agent: delete entity', (doc) => {
         for (const scene of doc.scenes) {
-          if (!scene.entities.some((e) => e.id === entityId)) continue
-          found = true
-          scene.entities = scene.entities.filter((e) => e.id !== entityId)
-          for (const take of scene.blocking) {
-            take.tracks = take.tracks.filter((t) => t.entityId !== entityId)
-          }
-          for (const sh of scene.shots) {
-            if (sh.camera.mountEntityId === entityId) delete sh.camera.mountEntityId
-          }
+          if (deleteEntityFromScene(scene, entityId)) found = true
         }
       })
       if (!found) throw new Error(`No entity "${entityId}".`)
-      if (useStore.getState().selection?.kind === 'entity') s.setSelection(null)
+      const sel = useStore.getState().selection
+      if (
+        (sel?.kind === 'entity' && sel.entityId === entityId) ||
+        ((sel?.kind === 'mark' || sel?.kind === 'marks') && sel.entityId === entityId)
+      ) {
+        s.setSelection(null)
+      } else if (sel?.kind === 'entities' && sel.entityIds.includes(entityId)) {
+        const remaining = sel.entityIds.filter((id) => id !== entityId)
+        s.setSelection(
+          remaining.length === 0
+            ? null
+            : remaining.length === 1
+              ? { kind: 'entity', entityId: remaining[0]! }
+              : { kind: 'entities', entityIds: remaining }
+        )
+      }
       return { deleted: entityId }
     }
 
