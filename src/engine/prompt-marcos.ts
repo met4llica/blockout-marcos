@@ -86,7 +86,14 @@ export function generateMarcosPrompt(scene: Scene, shot: Shot, reference: string
       `Start on: ${screenDescription(scene, shot, a)} ${movement}. ${ending}: ${screenDescription(scene, shot, b)}`)
   }
 
-  lines.push('Physics and contact', physicsLines(beats, names, (shot.environment ?? scene.environment).fog, shot.vfxCues).join('\n'))
+  if (reference) {
+    lines.push('Camera fidelity', [
+      'Match each movement of @Video1 in timing, viewing direction, camera height, roll and subject size, without adding extra moves or flourishes.',
+      'Foreground objects briefly hide the subjects only where they do in @Video1, then reveal them as the camera continues.'
+    ].join('\n'))
+  }
+
+  lines.push('Physics and contact',physicsLines(beats, names, (shot.environment ?? scene.environment).fog, shot.vfxCues).join('\n'))
 
   const exclusions = normalizeExclusions(shot.promptSettings?.exclusions)
   const sound = reel.ambience || '[EDIT: ambient sound.]'

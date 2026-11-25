@@ -127,10 +127,15 @@ export function continuityPromptLines(scene: Scene, shot: Shot): string[] {
       return `End frame = ${ref.tag} (${ref.path}): ${continuityReferencePurpose(ref)}.`
     }
     if (ref.role === 'identity' || ref.role === 'wardrobe') {
-      return `${ref.tag} = ${ref.path}: ${continuityReferencePurpose(ref)}. Ignore its studio background.`
+      return `${ref.tag} = ${ref.path}: ${continuityReferencePurpose(ref)}. Ignore its studio background, panels, labels and repeated views; it shows one person.`
     }
     return `${ref.tag} = ${ref.path}: ${continuityReferencePurpose(ref)}.`
   })
+  // Several views of one place (e.g. eye level + aerial) describe appearance; the motion reference owns the layout.
+  const locations = continuityAssignments(scene, shot).filter(ref => ref.role === 'location')
+  if (locations.length >= 2) {
+    lines.push(`${locations.map(ref => ref.tag).join(' and ')} show the same location from different angles: use them for appearance only; the motion reference decides layout, geometry, proportions and framing.`)
+  }
   for (const card of cards) {
     const target = cardTarget(scene, card)
     if (card.notes.trim()) lines.push(`${card.role} instructions${target ? ` for ${target}` : ''}: ${card.notes.trim()}`)
@@ -154,7 +159,7 @@ export function identityLockLines(scene: Scene, shot: Shot): string[] {
   }
   return [...byTarget.entries()].map(([target, { tags, hasIdentity }]) =>
     hasIdentity
-      ? `Keep ${target}'s face, hair and wardrobe identical to ${tags.join(' and ')} in every frame.`
+      ? `Keep ${target}'s face, hair and wardrobe identical to ${tags.join(' and ')} in every frame. Show exactly one ${target}.`
       : `Keep ${target}'s wardrobe identical to ${tags.join(' and ')} in every frame.`
   )
 }

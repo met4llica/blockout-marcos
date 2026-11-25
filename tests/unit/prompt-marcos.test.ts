@@ -394,14 +394,32 @@ it('emits Start/End frame assignments, studio-background guard, acting/propsInHa
     'Start frame = @Image1 (assets/start.png): exact opening frame; match its composition, location, light and colors.'
   )
   expect(prompt).toContain(
-    '@Image2 = assets/ceo_face.png: identity only for MARCOS. Ignore its studio background.'
+    '@Image2 = assets/ceo_face.png: identity only for MARCOS. Ignore its studio background, panels, labels and repeated views; it shows one person.'
   )
+  expect(prompt).toContain('Show exactly one MARCOS.')
   expect(prompt).toContain(
     'End frame = @Image3 (assets/end.png): exact ending frame; land smoothly on its composition, location, light and colors.'
   )
   expect(prompt).toContain('MARCOS walks (confident stride)')
   expect(prompt).toContain('holding a fan of bills in right hand and a phone in left hand')
   expect(prompt).toContain("Keep MARCOS's face, hair and wardrobe identical to @Image2 in every frame.")
+})
+
+it('adds camera fidelity only with a motion reference and treats several location views as one place', () => {
+  const scene = createScene(1), shot = scene.shots[0]!
+  const withVideo = generateMarcosPrompt(scene, shot)
+  expect(withVideo).toContain('without adding extra moves or flourishes')
+  expect(withVideo).toContain('briefly hide the subjects only where they do in @Video1')
+  expect(withVideo.indexOf('Camera fidelity')).toBeLessThan(withVideo.indexOf('Physics and contact'))
+  expect(generateMarcosPrompt(scene, shot, null)).not.toContain('Camera fidelity')
+
+  scene.continuity = [{ id: 'c_loc', role: 'location', notes: '', images: ['assets/ground.png', 'assets/aerial.png'] }]
+  shot.continuityIds = ['c_loc']
+  expect(generateMarcosPrompt(scene, shot)).toContain(
+    '@Image1 and @Image2 show the same location from different angles: use them for appearance only; the motion reference decides layout, geometry, proportions and framing.'
+  )
+  scene.continuity[0]!.images = ['assets/ground.png']
+  expect(generateMarcosPrompt(scene, shot)).not.toContain('same location from different angles')
 })
 
 it('evaluates per-mark actor visibility and writes vanishes/appears instead of fake travel', () => {
