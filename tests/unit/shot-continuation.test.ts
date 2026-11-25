@@ -2,8 +2,31 @@ import { describe, expect, it } from 'vitest'
 import { ShotEvaluator } from '../../src/engine/evaluate'
 import { createActorMark, createCameraMark, createEntity, createProject, parseProject, serializeProject } from '../../src/engine/schema'
 import { createContinuationShot } from '../../src/engine/shot-continuation'
+import { continuityPromptLines } from '../../src/engine/reel'
 
 describe('createContinuationShot', () => {
+  it.each([false, true])('drops source frame edges while retaining other references, explicit selection=%s', (explicit) => {
+    const doc = createProject('Frame edges'), scene = doc.scenes[0]!, source = scene.shots[0]!
+    scene.continuity = [
+      { id: 'start', role: 'firstFrame', images: ['refs/T1-start.png'], notes: '' },
+      { id: 'end', role: 'lastFrame', images: ['refs/T1-end.png'], notes: '' },
+      { id: 'face', role: 'identity', images: ['refs/face.png'], notes: '' },
+      { id: 'suit', role: 'wardrobe', images: ['refs/suit.png'], notes: '' },
+      { id: 'place', role: 'location', images: ['refs/place.png'], notes: '' }
+    ]
+    if (explicit) source.continuityIds = ['start', 'face', 'end', 'suit']
+    const original = structuredClone(source)
+    const next = createContinuationShot(scene, source, 'T2')
+    scene.shots.push(next)
+    expect(next.continuityIds).toEqual(explicit ? ['face', 'suit'] : undefined)
+    expect(continuityPromptLines(scene, next).join('\n')).not.toMatch(/T1-start|T1-end/)
+    expect(source).toEqual(original)
+    const reopened = parseProject(serializeProject(doc)).doc!.scenes[0]!
+    expect(reopened.shots[1]!.continuityIds).toEqual(next.continuityIds)
+    expect(createContinuationShot(reopened, reopened.shots[1]!, 'T3').continuityIds).toEqual(next.continuityIds)
+    expect(scene.continuity).toHaveLength(5)
+  })
+
   it('keeps residential streets on the stage without creating blocking tracks for them', () => {
     const scene = createProject('Street').scenes[0]!
     const street = createEntity('env.residentialStreet', 'Street', { x: 0, y: 0, z: 0 })

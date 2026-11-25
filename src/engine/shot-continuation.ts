@@ -100,7 +100,11 @@ export function createContinuationShot(scene: Scene, source: Shot, name: string)
   shot.fps = source.fps
   shot.aspect = source.aspect
   shot.environment = { ...(source.environment ?? scene.environment) }
-  if (source.continuityIds) shot.continuityIds = [...source.continuityIds]
+  if (source.continuityIds) {
+    const frameEdges = new Set((scene.continuity ?? [])
+      .filter(card => card.role === 'firstFrame' || card.role === 'lastFrame').map(card => card.id))
+    shot.continuityIds = source.continuityIds.filter(id => !frameEdges.has(id))
+  }
   const modelOffsets: Record<string, number> = {}
   for (const entity of scene.entities) {
     if (!entity.sourceFile) continue
