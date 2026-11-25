@@ -173,6 +173,8 @@ export interface CameraMark extends MarkBase {
 export interface EntityTrack {
   entityId: string
   marks: ActorMark[]
+  /** Continuations retain clip travel when the source had no blocking. Absent = blocking owns travel. */
+  modelRootMotion?: 'clip' | 'blocking'
 }
 
 /**

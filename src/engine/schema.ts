@@ -171,6 +171,17 @@ export function validateProject(doc: unknown): ValidationIssue[] {
     }
     if (!Array.isArray(scene.blocking) || (scene.blocking as unknown[]).length === 0)
       err(`scenes[${i}].blocking`, 'scene needs at least one blocking take')
+    if (Array.isArray(scene.blocking)) {
+      scene.blocking.forEach((take, j) => {
+        if (!take || !Array.isArray(take.tracks)) return
+        take.tracks.forEach((track: { modelRootMotion?: unknown }, k: number) => {
+          if (track && track.modelRootMotion !== undefined &&
+            track.modelRootMotion !== 'clip' && track.modelRootMotion !== 'blocking') {
+            err(`scenes[${i}].blocking[${j}].tracks[${k}].modelRootMotion`, 'must be clip or blocking')
+          }
+        })
+      })
+    }
     if (!Array.isArray(scene.shots)) err(`scenes[${i}].shots`, 'missing shots')
     else {
       const takeIds = new Set(

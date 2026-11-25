@@ -3,10 +3,10 @@ import { assetSpec } from './assets'
 import type { CameraMarkSpec, CameraMoveContext } from './camera-moves'
 import { shotFrameTiming } from './frame-timing'
 import { newId } from './ids'
-import { effectiveModelAnimationOffset } from './model-animation'
+import { effectiveModelAnimationOffset, modelRootMotionUsesBlocking } from './model-animation'
 import { createActorMark, createCameraMark, createShot } from './schema'
 import { GAITS } from './gaits'
-import type { CameraState, GaitId, Scene, Shot } from './types'
+import type { CameraState, EntityTrack, GaitId, Scene, Shot } from './types'
 
 /** Ease a preset into the inherited view without crossing through the performer. */
 export function continuationCameraSpecs(
@@ -71,7 +71,7 @@ export function createContinuationShot(scene: Scene, source: Shot, name: string)
       const stageEntity = stageEntities.get(entity.entityId)!
       // An animated environment still needs its evaluated pose.
       return assetSpec(stageEntity.assetId).category !== 'environment' || tracked.has(entity.entityId)
-    }).map((entity) => {
+    }).map((entity): EntityTrack => {
       const stagePose = stageEntities.get(entity.entityId)?.params?.pose
       const gait = !tracked.has(entity.entityId) && typeof stagePose === 'string' && Object.hasOwn(GAITS, stagePose)
         ? stagePose as GaitId
@@ -85,7 +85,12 @@ export function createContinuationShot(scene: Scene, source: Shot, name: string)
         distanceTravelled: entity.distanceTravelled,
         speed: entity.speed
       }
-      return { entityId: entity.entityId, marks: [mark] }
+      const track: EntityTrack = { entityId: entity.entityId, marks: [mark] }
+      if (stageEntities.get(entity.entityId)?.sourceFile) {
+        const sourceTrack = sourceTake?.tracks.find(item => item.entityId === entity.entityId)
+        track.modelRootMotion = modelRootMotionUsesBlocking(sourceTrack) ? 'blocking' : 'clip'
+      }
+      return track
     })
   }
   const shot = createShot(scene, name)

@@ -29,7 +29,7 @@ import {
 } from '@engine/camera'
 import { entityHeight } from '@engine/assets'
 import { exportEntityTint } from '@engine/cinematography'
-import { effectiveModelAnimationOffset } from '@engine/model-animation'
+import { effectiveModelAnimationOffset, modelRootMotionUsesBlocking } from '@engine/model-animation'
 import { headingOf } from '@engine/path'
 import { CAMERA_MOVE_PRESETS } from '@engine/camera-moves'
 import { evaluateFlashCue, evaluateSmokeCue } from '@engine/vfx'
@@ -616,7 +616,7 @@ export class SceneManager {
     visual.animation.seek(
       visual.entity,
       this.currentState().time,
-      this.entityHasTrack(entityId),
+      this.modelUsesBlocking(entityId),
       effectiveModelAnimationOffset(visual.entity, this.shot)
     )
     return info
@@ -690,7 +690,7 @@ export class SceneManager {
         visual.animation.seek(
           visual.entity,
           this.currentState().time,
-          this.entityHasTrack(id),
+          this.modelUsesBlocking(id),
           effectiveModelAnimationOffset(visual.entity, this.shot)
         )
       }
@@ -2309,7 +2309,7 @@ export class SceneManager {
       visual.animation?.seek(
         visual.entity,
         t,
-        this.entityHasTrack(es.entityId),
+        this.modelUsesBlocking(es.entityId),
         effectiveModelAnimationOffset(visual.entity, this.shot)
       )
       // An active gizmo drag owns this object's transform — re-applying the
@@ -2423,6 +2423,11 @@ export class SceneManager {
       this.cameraBody.position.copy(this.shotCam.position)
       this.cameraBody.rotation.copy(this.shotCam.rotation)
     }
+  }
+
+  private modelUsesBlocking(entityId: string): boolean {
+    const take = this.docScene?.blocking.find(t => t.id === this.shot?.blockingTakeId)
+    return modelRootMotionUsesBlocking(take?.tracks.find(t => t.entityId === entityId))
   }
 
   private entityHasTrack(entityId: string): boolean {

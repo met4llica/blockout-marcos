@@ -1,4 +1,9 @@
-import type { Entity, Shot } from './types'
+import type { Entity, EntityTrack, Shot } from './types'
+
+/** Old projects keep their existing mark-driven cancellation of skeletal travel. */
+export function modelRootMotionUsesBlocking(track?: EntityTrack): boolean {
+  return !!track?.marks.length && track.modelRootMotion !== 'clip'
+}
 
 /** Clips keep their file order. Missing names fall back to the first clip. */
 export function selectModelClip<T extends { name: string }>(clips: readonly T[], name?: string): T | undefined {
