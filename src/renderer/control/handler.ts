@@ -22,7 +22,7 @@ import { RIGS } from '@engine/rigs'
 import { defaultVfxDuration } from '@engine/vfx'
 import { getSceneManager } from '../export/scene-access'
 import { importModel, type ModelAnimationSettings } from '../model-import'
-import type { ActorMark, AspectId, CameraMark, ContinuityCard, ContinuityRole, GaitId, LightingPresetId, MarkBase, ReelLayer, RigId, Scene, SensorId, Shot, TimedReelText, VfxCue, VfxCueKind } from '@engine/types'
+import type { ActorMark, AspectId, CameraMark, ContinuityCard, ContinuityRole, ForwardAxis, GaitId, LightingPresetId, MarkBase, ReelLayer, RigId, Scene, SensorId, Shot, TimedReelText, VfxCue, VfxCueKind } from '@engine/types'
 import type { ChoreoKind, FormationId, RoutineSpec } from '@engine/choreography'
 import type { FramingKind } from '../bus'
 import { cancelExportJob, exportBusy, exportStatus, listExportJobs, startExportJob } from './export-jobs'
@@ -81,6 +81,23 @@ function boolParam(params: Params, key: string): boolean | undefined {
   const value = bool(params, key)
   if (value === undefined && params[key] !== undefined) throw new Error(`${key} must be a boolean.`)
   return value
+}
+
+function scaleParam(params: Params): number | undefined {
+  const value = numberParam(params, 'scale')
+  if (value !== undefined && value <= 0) throw new Error('scale must be greater than zero.')
+  return value
+}
+
+function forwardAxisParam(params: Params, allowNull = false): ForwardAxis | null | undefined {
+  if (allowNull && params.forwardAxis === null) return null
+  const raw = textParam(params, 'forwardAxis')
+  if (raw === undefined) return undefined
+  const normalized = raw.trim().toUpperCase()
+  if (normalized !== '-Z' && normalized !== '+Z') {
+    throw new Error('forwardAxis must be "-Z" or "+Z".')
+  }
+  return normalized
 }
 
 function modelAnimationParams(params: Params): ModelAnimationSettings {
@@ -234,6 +251,8 @@ async function summary(): Promise<unknown> {
             y: e.transform.position.y,
             z: e.transform.position.z,
             rotationDeg: toDeg(e.transform.rotationY),
+            scale: e.transform.scale,
+            forwardAxis: e.forwardAxis ?? '-Z',
             label: e.label?.text,
             excludeFromExport: e.excludeFromExport === true,
             ...(e.acting ? { acting: e.acting } : {}),
@@ -431,18 +450,31 @@ async function execute(action: string, params: Params): Promise<unknown> {
       }
       const x = flt(params, 'x') ?? 0
       const z = flt(params, 'z') ?? 0
-      const rotationDeg = flt(params, 'rotationDeg')
+      const rotationDeg = numberParam(params, 'rotationDeg')
+      const scale = scaleParam(params)
+      const forwardAxis = forwardAxisParam(params)
       const label = str(params, 'label')
       const acting = textParam(params, 'acting')?.trim()
       const propsInHand = textParam(params, 'propsInHand')?.trim()
       const excludeFromExport = boolParam(params, 'excludeFromExport')
       const entityId = s.addEntity(assetId, { x, y: 0, z })
-      if (rotationDeg !== undefined || label || acting !== undefined || propsInHand !== undefined || excludeFromExport) {
+      if (
+        rotationDeg !== undefined ||
+        scale !== undefined ||
+        forwardAxis !== undefined ||
+        label ||
+        acting !== undefined ||
+        propsInHand !== undefined ||
+        excludeFromExport
+      ) {
         s.mutate('agent: place entity', (doc) => {
           for (const scene of doc.scenes) {
             const e = scene.entities.find((en) => en.id === entityId)
             if (!e) continue
             if (rotationDeg !== undefined) e.transform.rotationY = toRad(rotationDeg)
+            if (scale !== undefined) e.transform.scale = scale
+            if (forwardAxis === '+Z') e.forwardAxis = '+Z'
+            else if (forwardAxis === '-Z') delete e.forwardAxis
             if (label) e.label = { text: label, color: e.label?.color ?? nextSubjectLabelColor(scene) }
             if (acting) e.acting = acting
             if (propsInHand) e.propsInHand = propsInHand
@@ -459,6 +491,8 @@ async function execute(action: string, params: Params): Promise<unknown> {
       if (!sourcePath) throw new Error('sourcePath is required.')
       const label = textParam(params, 'label')?.trim()
       const rotationDeg = numberParam(params, 'rotationDeg')
+      const scale = scaleParam(params)
+      const forwardAxis = forwardAxisParam(params)
       const acting = textParam(params, 'acting')?.trim()
       const propsInHand = textParam(params, 'propsInHand')?.trim()
       const excludeFromExport = boolParam(params, 'excludeFromExport')
@@ -472,11 +506,15 @@ async function execute(action: string, params: Params): Promise<unknown> {
         ...(acting ? { acting } : {}),
         ...(propsInHand ? { propsInHand } : {})
       })
-      if (excludeFromExport) {
+      if (excludeFromExport || scale !== undefined || forwardAxis !== undefined) {
         useStore.getState().mutate('agent: import model options', (doc) => {
           for (const scene of doc.scenes) {
             const e = scene.entities.find((en) => en.id === entityId)
-            if (e) e.excludeFromExport = true
+            if (!e) continue
+            if (excludeFromExport) e.excludeFromExport = true
+            if (scale !== undefined) e.transform.scale = scale
+            if (forwardAxis === '+Z') e.forwardAxis = '+Z'
+            else if (forwardAxis === '-Z') delete e.forwardAxis
           }
         })
       }
@@ -508,6 +546,8 @@ async function execute(action: string, params: Params): Promise<unknown> {
       const y = numberParam(params, 'y')
       const z = numberParam(params, 'z')
       const rotationDeg = numberParam(params, 'rotationDeg')
+      const scale = scaleParam(params)
+      const forwardAxis = forwardAxisParam(params, true)
       const acting = params.acting === null ? null : textParam(params, 'acting')
       const propsInHand = params.propsInHand === null ? null : textParam(params, 'propsInHand')
       const excludeFromExport = params.excludeFromExport === null ? false : boolParam(params, 'excludeFromExport')
@@ -521,6 +561,9 @@ async function execute(action: string, params: Params): Promise<unknown> {
           if (y !== undefined) e.transform.position.y = y
           if (z !== undefined) e.transform.position.z = z
           if (rotationDeg !== undefined) e.transform.rotationY = toRad(rotationDeg)
+          if (scale !== undefined) e.transform.scale = scale
+          if (forwardAxis === '+Z') e.forwardAxis = '+Z'
+          else if (forwardAxis === '-Z' || forwardAxis === null) delete e.forwardAxis
           if (acting === null) delete e.acting
           else if (acting !== undefined) e.acting = acting.trim() || undefined
           if (propsInHand === null) delete e.propsInHand

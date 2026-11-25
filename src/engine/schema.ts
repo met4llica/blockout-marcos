@@ -89,6 +89,10 @@ export function createEntity(assetId: string, name: string, position: V3): Entit
   }
 }
 
+export function entityForwardYawOffset(entity: Pick<Entity, 'forwardAxis'>): number {
+  return entity.forwardAxis === '+Z' ? Math.PI : 0
+}
+
 export function createActorMark(position: V3, time: number, gait: GaitId = 'walk'): ActorMark {
   return { id: newId('mark'), time, hold: 0, easeIn: 0.25, easeOut: 0.25, position, gait }
 }
@@ -160,7 +164,7 @@ export function validateProject(doc: unknown): ValidationIssue[] {
           (typeof animationSpeed !== 'number' || !Number.isFinite(animationSpeed) || animationSpeed < 0)) {
           err(`${entityPath}.animationSpeed`, 'must be a finite nonnegative number')
         }
-        const { acting, propsInHand, excludeFromExport } = entity as Record<string, unknown>
+        const { acting, propsInHand, excludeFromExport, forwardAxis } = entity as Record<string, unknown>
         if (acting !== undefined && typeof acting !== 'string') {
           err(`${entityPath}.acting`, 'must be a string')
         }
@@ -169,6 +173,9 @@ export function validateProject(doc: unknown): ValidationIssue[] {
         }
         if (excludeFromExport !== undefined && typeof excludeFromExport !== 'boolean') {
           err(`${entityPath}.excludeFromExport`, 'must be a boolean')
+        }
+        if (forwardAxis !== undefined && forwardAxis !== '-Z' && forwardAxis !== '+Z') {
+          err(`${entityPath}.forwardAxis`, 'must be "-Z" or "+Z"')
         }
       })
     }

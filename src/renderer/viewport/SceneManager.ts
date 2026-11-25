@@ -20,7 +20,7 @@ import { ViewHelper } from 'three/examples/jsm/helpers/ViewHelper.js'
 import { DropInViewer, SceneFormat } from '@mkkellogg/gaussian-splats-3d'
 import { ShotEvaluator } from '@engine/evaluate'
 import { newId } from '@engine/ids'
-import { createCameraMark } from '@engine/schema'
+import { createCameraMark, entityForwardYawOffset } from '@engine/schema'
 import { GAITS } from '@engine/gaits'
 import {
   frameSubject as frameSubjectMath,
@@ -38,7 +38,7 @@ import { continuationCameraSpecs } from '@engine/shot-continuation'
 import type { CameraState, Entity, LightingPresetId, Scene as DocScene, Shot } from '@engine/types'
 import { useStore, selectedEntityIds } from '../store'
 import { on } from '../bus'
-import { buildAsset, markMesh, labelSprite, type BuiltAsset } from './builders'
+import { buildAsset, createObjectTintController, markMesh, labelSprite, type BuiltAsset } from './builders'
 
 const RAD2DEG = 180 / Math.PI
 
@@ -57,6 +57,7 @@ const RECORD_TUNING = {
 interface EntityVisual {
   entity: Entity
   built: BuiltAsset
+  orient: THREE.Group
   root: THREE.Group
   label?: THREE.Sprite
   modelFolder?: string | null
@@ -574,11 +575,13 @@ export class SceneManager {
 
   private addEntityVisual(entity: Entity): void {
     const built = buildAsset(entity.assetId, entity.params)
+    const orient = new THREE.Group()
+    orient.add(built.group)
     const root = new THREE.Group()
-    root.add(built.group)
+    root.add(orient)
     root.userData.entityId = entity.id
     this.scene.add(root)
-    const visual: EntityVisual = { entity, built, root }
+    const visual: EntityVisual = { entity, built, orient, root }
     this.visuals.set(entity.id, visual)
     this.applyEntityBase(visual)
     this.syncLabel(visual)
@@ -657,7 +660,7 @@ export class SceneManager {
         this.disposeEntityObject(model)
         return
       }
-      visual.root.remove(visual.built.group)
+      visual.orient.remove(visual.built.group)
       this.disposeEntityObject(visual.built.group)
       model.traverse((o) => {
         if (o instanceof THREE.Mesh) {
@@ -676,7 +679,10 @@ export class SceneManager {
       if (Number.isFinite(measured) && measured > 0.05) {
         visual.measuredHeight = measured
       }
-      visual.root.add(stage)
+      visual.orient.add(stage)
+      visual.built.group = stage
+      visual.built.setTint = createObjectTintController(model)
+      visual.built.setTint(visual.entity.label?.color ?? null)
       if (clips.length > 0) {
         const used = new Set<string>()
         clips.forEach((clip, i) => {
@@ -694,6 +700,10 @@ export class SceneManager {
           effectiveModelAnimationOffset(visual.entity, this.shot)
         )
       }
+      const sNow = this.currentState()
+      if (!sNow.lookThrough && sNow.mode !== 'deliver' && selectedEntityIds(sNow.selection).includes(id)) {
+        this.syncSelection()
+      }
     } catch (e) {
       if (!this.disposed && this.visuals.get(id) === visual) {
         useStore.getState().toast(`Could not load model: ${String(e)}`, 'error')
@@ -706,6 +716,7 @@ export class SceneManager {
     visual.root.position.set(t.position.x, t.position.y, t.position.z)
     visual.root.rotation.y = t.rotationY
     visual.root.scale.setScalar(t.scale)
+    visual.orient.rotation.y = entityForwardYawOffset(visual.entity)
     visual.built.setTint(visual.entity.label?.color ?? null)
   }
 

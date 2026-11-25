@@ -152,6 +152,8 @@ const TOOLS = [
         z: { type: 'number', description: 'Z position in meters (-Z forward/away).' },
         label: { type: 'string', description: 'Optional short uppercase label, e.g. "HERO".' },
         rotationDeg: { type: 'number', description: 'Optional heading in degrees, clockwise from above; 0 faces -Z.' },
+        scale: { type: 'number', exclusiveMinimum: 0, description: 'Optional uniform scale multiplier (default 1).' },
+        forwardAxis: { type: 'string', enum: ['-Z', '+Z'], description: 'Optional model forward axis ("-Z" default; "+Z" rotates 180° around Y).' },
         acting: { type: 'string', description: 'Optional short performance note, e.g. "confident pace, subtle smile".' },
         propsInHand: { type: 'string', description: 'Optional held prop note, e.g. "holding a fan of bills in right hand".' },
         excludeFromExport: { type: 'boolean', description: 'Optional: hide this entity from exported videos, stills, GLB and prompts (staging aid only).' }
@@ -171,6 +173,8 @@ const TOOLS = [
         z: { type: 'number', description: 'Z position in meters (default 0).' },
         label: { type: 'string', description: 'Optional uppercase subject label for prompts/framing, e.g. "KNIGHT".' },
         rotationDeg: { type: 'number', description: 'Optional heading in degrees, clockwise from above; 0 faces -Z.' },
+        scale: { type: 'number', exclusiveMinimum: 0, description: 'Optional uniform scale multiplier (default 1; e.g. 0.01 for cm FBX).' },
+        forwardAxis: { type: 'string', enum: ['-Z', '+Z'], description: 'Optional authored forward axis ("-Z" default; "+Z" for Mixamo/Quaternius rigs facing +Z).' },
         acting: { type: 'string', description: 'Optional short performance note.' },
         propsInHand: { type: 'string', description: 'Optional held prop note.' },
         excludeFromExport: { type: 'boolean', description: 'Optional: hide this model from exported videos, stills, GLB and prompts (staging aid only).' },
@@ -208,6 +212,8 @@ const TOOLS = [
         z: { type: 'number', description: 'Optional Z in meters (-Z away).' },
         y: { type: 'number', description: 'Optional height in meters above ground.' },
         rotationDeg: { type: 'number', description: 'Optional heading, clockwise from above; 0 faces -Z.' },
+        scale: { type: 'number', exclusiveMinimum: 0, description: 'Optional uniform scale multiplier (> 0).' },
+        forwardAxis: { type: ['string', 'null'], enum: ['-Z', '+Z', null], description: 'Optional authored forward axis ("+Z" rotates mesh 180°; "-Z" or null resets).' },
         acting: { type: ['string', 'null'], description: 'Optional performance note; null clears.' },
         propsInHand: { type: ['string', 'null'], description: 'Optional held prop note; null clears.' },
         excludeFromExport: { type: ['boolean', 'null'], description: 'Optional: true hides from exports and prompts; false or null restores.' }

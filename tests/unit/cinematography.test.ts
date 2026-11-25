@@ -116,3 +116,129 @@ describe('cinematographyPreflightWarnings — 9:16 & Seedance preflight checks',
     expect(cinematographyPreflightWarnings(scene3, shot3).some(w => w.includes('Reels/TikTok safe-zone'))).toBe(true)
   })
 })
+
+describe('custom model tinting and MCP scale / forwardAxis (+Z/-Z)', () => {
+  it('tints custom GLB/FBX meshes independently per instance, restores base colors on null, and exposes scale + forwardAxis in MCP', async () => {
+    const THREE = await import('three')
+    const builders = await import('@renderer/viewport/builders') as unknown as {
+      createObjectTintController?: (root: import('three').Object3D) => (color: string | null) => void
+    }
+    const schema = await import('@engine/schema') as typeof import('@engine/schema') & {
+      entityForwardYawOffset?: (entity: { forwardAxis?: '-Z' | '+Z' }) => number
+    }
+    const { useStore } = await import('@renderer/store')
+    const { runControlAction } = await import('@renderer/control/handler')
+
+    expect(typeof builders.createObjectTintController).toBe('function')
+    expect(typeof schema.entityForwardYawOffset).toBe('function')
+
+    // Two instances sharing a source MeshStandardMaterial (like two imports of the same GLB)
+    const sharedMat = new THREE.MeshStandardMaterial({ color: 0x808080 })
+    const accentMat = new THREE.MeshStandardMaterial({ color: 0xffffff })
+    const modelA = new THREE.Group()
+    modelA.add(
+      new THREE.Mesh(new THREE.BoxGeometry(0.4, 1.7, 0.3), sharedMat),
+      new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), [sharedMat, accentMat])
+    )
+    const modelB = modelA.clone(true)
+
+    const tintA = builders.createObjectTintController!(modelA)
+    const tintB = builders.createObjectTintController!(modelB)
+    tintA('#3b82f6')
+    tintB('#e5484d')
+
+    const meshA = modelA.children[0] as import('three').Mesh<import('three').BoxGeometry, import('three').MeshStandardMaterial>
+    const meshB = modelB.children[0] as import('three').Mesh<import('three').BoxGeometry, import('three').MeshStandardMaterial>
+    // Blue silhouette vs red silhouette must diverge strongly and leave sharedMat untouched
+    expect(meshA.material.color.b).toBeGreaterThan(meshA.material.color.r)
+    expect(meshB.material.color.r).toBeGreaterThan(meshB.material.color.b)
+    expect(sharedMat.color.getHex()).toBe(0x808080)
+
+    // Restoring null returns exact authored colors
+    tintA(null)
+    expect(meshA.material.color.getHex()).toBe(0x808080)
+
+    // Forward axis yaw offset rotates +Z-authored models 180° so local +Z faces world -Z at heading 0
+    expect(schema.entityForwardYawOffset!({})).toBe(0)
+    expect(schema.entityForwardYawOffset!({ forwardAxis: '-Z' })).toBe(0)
+    expect(schema.entityForwardYawOffset!({ forwardAxis: '+Z' })).toBeCloseTo(Math.PI, 8)
+    const orient = new THREE.Group()
+    orient.rotation.y = schema.entityForwardYawOffset!({ forwardAxis: '+Z' })
+    orient.updateMatrixWorld(true)
+    const nose = new THREE.Vector3(0, 0, 1).applyMatrix4(orient.matrixWorld)
+    expect(nose.x).toBeCloseTo(0, 6)
+    expect(nose.z).toBeCloseTo(-1, 6)
+
+    // MCP integration: import_model, add_entity, move_entity, get_state
+    const prevWindow = (globalThis as { window?: unknown }).window
+    ;(globalThis as { window?: unknown }).window = {
+      blockout: {
+        importAsset: async (_folder: string, src: string) => ({
+          name: src.split(/[\\/]/).pop()!.replace(/\.[^.]+$/, ''),
+          relativePath: 'assets/knight.glb'
+        })
+      }
+    }
+    try {
+      const doc = schema.createProject('ModelControls')
+      useStore.getState().loadFromJson('/proj', schema.serializeProject(doc))
+
+      const defaultEnt = (await runControlAction('add_entity', {
+        assetId: 'person.man',
+        x: 0,
+        z: -3,
+        label: 'DEFAULT_MAN'
+      })) as { entityId: string }
+
+      const imported = (await runControlAction('import_model', {
+        sourcePath: '/tmp/knight.glb',
+        x: 1,
+        z: -4,
+        label: 'KNIGHT',
+        scale: 0.01,
+        forwardAxis: '+Z'
+      })) as { entityId: string }
+
+      type EntitySummary = { id: string; scale: number; forwardAxis: string }
+      type StateSummary = { scene: { entities: EntitySummary[] } }
+      const st1 = (await runControlAction('get_state', {})) as StateSummary
+      expect(st1.scene.entities.find(e => e.id === defaultEnt.entityId)).toMatchObject({
+        scale: 1,
+        forwardAxis: '-Z'
+      })
+      // Default projects omit forwardAxis in serialized JSON
+      expect(useStore.getState().scene()?.entities.find(e => e.id === defaultEnt.entityId)).not.toHaveProperty('forwardAxis')
+
+      expect(st1.scene.entities.find(e => e.id === imported.entityId)).toMatchObject({
+        scale: 0.01,
+        forwardAxis: '+Z'
+      })
+
+      // Round-trip schema validation & serialization
+      const serialized = schema.serializeProject(useStore.getState().doc!)
+      const parsed = schema.parseProject(serialized)
+      expect(parsed.issues).toEqual([])
+      expect(parsed.doc?.scenes[0]?.entities.find(e => e.id === imported.entityId)?.forwardAxis).toBe('+Z')
+
+      // move_entity updates scale and flips forwardAxis back to '-Z' (cleaning property)
+      await runControlAction('move_entity', {
+        entityId: imported.entityId,
+        scale: 1.25,
+        forwardAxis: '-Z'
+      })
+      const st2 = (await runControlAction('get_state', {})) as StateSummary
+      expect(st2.scene.entities.find(e => e.id === imported.entityId)).toMatchObject({
+        scale: 1.25,
+        forwardAxis: '-Z'
+      })
+      expect(useStore.getState().scene()?.entities.find(e => e.id === imported.entityId)).not.toHaveProperty('forwardAxis')
+
+      await expect(runControlAction('move_entity', { entityId: imported.entityId, scale: 0 })).rejects.toThrow(/scale/i)
+      await expect(runControlAction('move_entity', { entityId: imported.entityId, forwardAxis: '+X' })).rejects.toThrow(/forwardAxis/i)
+    } finally {
+      if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window
+      else (globalThis as { window?: unknown }).window = prevWindow
+    }
+  })
+})
+

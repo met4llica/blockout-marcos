@@ -13,6 +13,7 @@ import { useStore } from '../store'
 import { buildAsset } from '../viewport/builders'
 import { exportDims } from './exporter'
 import { getProfile } from '@engine/profiles'
+import { entityForwardYawOffset } from '@engine/schema'
 
 import { sanitizeName as sanitize, uniqueName } from '@engine/strings'
 
@@ -35,6 +36,7 @@ export async function exportGlb(profileId: string): Promise<{ ok: boolean; packa
   for (const entity of scene.entities) {
     if (entity.excludeFromExport) continue
     const built = buildAsset(entity.assetId, entity.params)
+    built.group.rotation.y = entityForwardYawOffset(entity)
     const g = new THREE.Group()
     g.name = uniqueName(sanitize(entity.label?.text || entity.name || entity.id), usedNames)
     g.add(built.group)
