@@ -40,6 +40,7 @@ export function generatePrompt(scene: Scene, shot: Shot, profile: GeneratorProfi
   // reference video shows the movement).
   const take = scene.blocking.find((b) => b.id === shot.blockingTakeId) ?? scene.blocking[0]
   const notable = scene.entities.filter((e) => {
+    if (e.excludeFromExport) return false
     const cat = assetSpec(e.assetId).category
     const moves = take?.tracks.some((tr) => tr.entityId === e.id && tr.marks.length > 0)
     return (
@@ -54,7 +55,7 @@ export function generatePrompt(scene: Scene, shot: Shot, profile: GeneratorProfi
     lines.push(`Subjects: ${[...new Set(names)].join(', ')}.`)
   }
 
-  const envEntities = scene.entities.filter((e) => assetSpec(e.assetId).category === 'environment')
+  const envEntities = scene.entities.filter((e) => !e.excludeFromExport && assetSpec(e.assetId).category === 'environment')
   if (envEntities.length > 0) {
     const envWords = [...new Set(envEntities.map((e) => assetSpec(e.assetId).promptNoun))]
     lines.push(`Setting: ${envWords.join(', ')}.`)

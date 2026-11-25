@@ -33,6 +33,7 @@ export async function exportGlb(profileId: string): Promise<{ ok: boolean; packa
   const usedNames = new Set<string>()
   const nodes = new Map<string, THREE.Group>()
   for (const entity of scene.entities) {
+    if (entity.excludeFromExport) continue
     const built = buildAsset(entity.assetId, entity.params)
     const g = new THREE.Group()
     g.name = uniqueName(sanitize(entity.label?.text || entity.name || entity.id), usedNames)
@@ -60,7 +61,7 @@ export async function exportGlb(profileId: string): Promise<{ ok: boolean; packa
   const camQuat = new Float32Array(frames * 4)
   const entityData = new Map<string, { pos: Float32Array; quat: Float32Array }>()
   const take = scene.blocking.find((b) => b.id === shot.blockingTakeId)
-  const trackedIds = new Set((take?.tracks ?? []).filter((t) => t.marks.length > 0).map((t) => t.entityId))
+  const trackedIds = new Set((take?.tracks ?? []).filter((t) => t.marks.length > 0 && nodes.has(t.entityId)).map((t) => t.entityId))
   for (const id of trackedIds) {
     entityData.set(id, { pos: new Float32Array(frames * 3), quat: new Float32Array(frames * 4) })
   }
