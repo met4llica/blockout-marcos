@@ -622,10 +622,20 @@ export class SceneManager {
     return info
   }
 
-  private async loadCustomModel(visual: EntityVisual): Promise<void> {
-    const { modelFolder: folder, entity: { id, sourceFile: rel } } = visual
-    if (!folder || !rel) return
+  /** Measure before inserting into the document, so import is one undoable edit. */
+  async measureModelFile(folder: string, rel: string): Promise<number | undefined> {
+    const { model } = await this.readCustomModel(folder, rel)
     try {
+      model.updateMatrixWorld(true)
+      const bounds = new THREE.Box3().setFromObject(model)
+      const height = Number((bounds.max.y - bounds.min.y).toFixed(4))
+      return Number.isFinite(height) && height > 0.05 ? height : undefined
+    } finally {
+      this.disposeEntityObject(model)
+    }
+  }
+
+  private async readCustomModel(folder: string, rel: string): Promise<{ model: THREE.Object3D; clips: THREE.AnimationClip[] }> {
       const buf = await window.blockout.readProjectFile(folder, rel)
       const manager = new THREE.LoadingManager().setURLModifier((url) => {
         if (/^(blob|data):/i.test(url)) return url
@@ -653,6 +663,14 @@ export class SceneManager {
         model = gltf.scene
         clips = gltf.animations
       }
+      return { model, clips }
+  }
+
+  private async loadCustomModel(visual: EntityVisual): Promise<void> {
+    const { modelFolder: folder, entity: { id, sourceFile: rel } } = visual
+    if (!folder || !rel) return
+    try {
+      const { model, clips } = await this.readCustomModel(folder, rel)
       if (this.disposed || this.visuals.get(id) !== visual) {
         this.disposeEntityObject(model)
         return
