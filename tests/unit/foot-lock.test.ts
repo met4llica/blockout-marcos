@@ -28,7 +28,7 @@ function rig(speed = 0.05) {
 function bipedRig(
   tracks: THREE.KeyframeTrack[],
   duration = 2,
-  worldAt?: (time: number, root: THREE.Group) => void | { attached?: boolean },
+  worldAt?: (time: number, root: THREE.Group) => void | { attached?: boolean; groundY?: number },
   warn?: () => void
 ) {
   const root = new THREE.Group(), stage = new THREE.Group(), model = new THREE.Group()
@@ -193,6 +193,80 @@ describe('foot lock', () => {
     expect(airLocked.left.foot.getWorldPosition(new THREE.Vector3()).distanceTo(airRaw.left.foot.getWorldPosition(new THREE.Vector3()))).toBeLessThan(1e-5)
     expect(airLocked.right.foot.getWorldPosition(new THREE.Vector3()).distanceTo(airRaw.right.foot.getWorldPosition(new THREE.Vector3()))).toBeLessThan(1e-5)
     airLocked.animation.dispose(); airRaw.animation.dispose()
+  })
+
+  it('releases both feet when actor marks lift 15 cm on a flat clip, while flat walking still pins', () => {
+    const flatClip = [
+      new THREE.VectorKeyframeTrack('Hips.position', [0, 1], [0, 1.0, 0, 0, 1.0, 0])
+    ]
+
+    // 1. Jump via blocking marks: root lifts 0 -> 0.15 m -> 0 on a flat clip.
+    const doc = createProject('MarkJump')
+    const scene = doc.scenes[0]!
+    const shot = scene.shots[0]!
+    shot.duration = 2
+    const jumper = Object.assign(createEntity('custom.jumper', 'Jumper', { x: 0, y: 0, z: 0 }), { footLock: true })
+    scene.entities.push(jumper)
+    scene.blocking[0]!.tracks.push({
+      entityId: jumper.id,
+      marks: [
+        createActorMark({ x: 0, y: 0, z: 0 }, 0, 'walk'),
+        createActorMark({ x: 0, y: 0.15, z: -0.6 }, 0.5, 'walk'),
+        createActorMark({ x: 0, y: 0, z: -1.2 }, 1.0, 'walk')
+      ]
+    })
+    const evaluator = new ShotEvaluator(scene, shot)
+    const syncJump = (time: number, r: THREE.Group) => {
+      const pose = evaluator.evaluate(time).entities.find(es => es.entityId === jumper.id)!
+      r.position.set(pose.position.x, pose.position.y, pose.position.z)
+      r.rotation.y = pose.heading
+    }
+    const lockedJump = bipedRig(flatClip, 1.0, syncJump)
+    const rawJump = bipedRig(flatClip, 1.0, syncJump)
+    const rawJumper = { ...jumper, footLock: false }
+    for (const sampleT of [0.4, 0.5]) {
+      lockedJump.animation.seek(jumper, sampleT, true)
+      syncJump(sampleT, rawJump.root)
+      rawJump.animation.seek(rawJumper, sampleT, true)
+      expect(
+        lockedJump.left.foot.getWorldPosition(new THREE.Vector3()).distanceTo(
+          rawJump.left.foot.getWorldPosition(new THREE.Vector3())
+        )
+      ).toBeLessThan(1e-5)
+      expect(
+        lockedJump.right.foot.getWorldPosition(new THREE.Vector3()).distanceTo(
+          rawJump.right.foot.getWorldPosition(new THREE.Vector3())
+        )
+      ).toBeLessThan(1e-5)
+    }
+    expect(lockedJump.left.foot.getWorldPosition(new THREE.Vector3()).y).toBeCloseTo(0.15, 4)
+    expect(lockedJump.right.foot.getWorldPosition(new THREE.Vector3()).y).toBeCloseTo(0.15, 4)
+    lockedJump.animation.dispose(); rawJump.animation.dispose()
+
+    // 2. Flat walking at y=0 still pins grounded feet (within leg reach: 0.09 m travel).
+    const flatWalk = bipedRig(flatClip, 1.0, (time, r) => {
+      r.position.set(0, 0, -time * 0.6)
+    })
+    const walker = entity()
+    flatWalk.animation.seek(walker, 0, false)
+    const leftAnchor = flatWalk.left.foot.getWorldPosition(new THREE.Vector3())
+    const rightAnchor = flatWalk.right.foot.getWorldPosition(new THREE.Vector3())
+    flatWalk.animation.seek(walker, 0.15, false)
+    expect(flatWalk.left.foot.getWorldPosition(new THREE.Vector3()).distanceTo(leftAnchor)).toBeLessThan(1e-5)
+    expect(flatWalk.right.foot.getWorldPosition(new THREE.Vector3()).distanceTo(rightAnchor)).toBeLessThan(1e-5)
+    flatWalk.animation.dispose()
+
+    // 3. Walking on an explicit elevated terrain height (groundY=1.5) pins on that surface.
+    const elevatedWalk = bipedRig(flatClip, 1.0, (time, r) => {
+      r.position.set(0, 1.5, -time * 0.6)
+      return { groundY: 1.5 }
+    })
+    elevatedWalk.animation.seek(walker, 0, false)
+    const elevAnchor = elevatedWalk.left.foot.getWorldPosition(new THREE.Vector3())
+    expect(elevAnchor.y).toBeCloseTo(1.5, 4)
+    elevatedWalk.animation.seek(walker, 0.15, false)
+    expect(elevatedWalk.left.foot.getWorldPosition(new THREE.Vector3()).distanceTo(elevAnchor)).toBeLessThan(1e-5)
+    elevatedWalk.animation.dispose()
   })
 
   it('does not pin feet when an idle two-legged character spins in place', () => {

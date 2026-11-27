@@ -19,7 +19,7 @@ export function inspectLoadedModel(model: THREE.Object3D): ModelInspection {
 
 type Leg = { hip: THREE.Bone; knee: THREE.Bone; foot: THREE.Bone }
 type ContactSnapshot = { planted: boolean; released: number; target: THREE.Vector3 }
-export interface FootSampleResult { attached?: boolean }
+export interface FootSampleResult { attached?: boolean; groundY?: number }
 export interface FootApplyOptions { clipFloor?: number; cacheKey?: string }
 
 const point = (bone: THREE.Bone) => bone.getWorldPosition(new THREE.Vector3())
@@ -173,8 +173,8 @@ export class FootLock {
         }
       } else {
         const positions = this.legs.map(leg => point(leg.foot))
-        const baseY = (this.model.parent ?? this.model).getWorldPosition(new THREE.Vector3()).y
-        const heights = positions.map(p => p.y - baseY)
+        const groundY = typeof state?.groundY === 'number' && Number.isFinite(state.groundY) ? state.groundY : 0
+        const heights = positions.map(p => p.y - groundY)
         const lowest = Math.min(...heights)
         const floor = opts?.clipFloor ?? lowest
         const maxGroundHeight = Math.max(0.05, this.legLength() * 0.25)

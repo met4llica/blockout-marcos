@@ -154,7 +154,7 @@ export class ModelAnimation {
         const pose = (worldAt ?? this.worldAt)?.(time)
         this.samplePose(entity, time, hasMarks, offsetOverride)
         const attached = pose?.attached ?? (Boolean(entity.attachedTo) && !hasMarks)
-        return { attached }
+        return { attached, groundY: pose?.groundY }
       }, { clipFloor: floor, cacheKey })
     } else this.samplePose(entity, shotTime, hasMarks, offsetOverride)
   }
