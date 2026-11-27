@@ -264,4 +264,68 @@ describe('foot lock', () => {
     expect(boardLocked.right.foot.getWorldPosition(new THREE.Vector3()).distanceTo(boardRaw.right.foot.getWorldPosition(new THREE.Vector3()))).toBeLessThan(1e-5)
     boardLocked.animation.dispose(); boardRaw.animation.dispose()
   })
+
+  it('caches the 60 Hz contact table for O(N) playback, unordered determinism, and invalidates on changes', () => {
+    const walkTracks = [
+      new THREE.VectorKeyframeTrack('LeftUpLeg.position', [0, 0.25, 0.5, 0.75, 1.0], [
+        -0.15, 0, 0,
+        -0.15, 0.15, 0,
+        -0.15, 0, 0,
+        -0.15, 0, 0,
+        -0.15, 0, 0
+      ]),
+      new THREE.VectorKeyframeTrack('RightUpLeg.position', [0, 0.25, 0.5, 0.75, 1.0], [
+        0.15, 0, 0,
+        0.15, 0, 0,
+        0.15, 0, 0,
+        0.15, 0.15, 0,
+        0.15, 0, 0
+      ])
+    ]
+    let evalCount = 0
+    const cached = bipedRig(walkTracks, 1.0, (time, r) => {
+      evalCount++
+      r.position.z = -time * 1.2
+    })
+    const e = entity()
+    // 61 frames at 30 fps across 2 seconds (= 121 60 Hz ticks).
+    for (let f = 0; f <= 60; f++) {
+      cached.animation.seek(e, f / 30, false)
+    }
+    expect(evalCount).toBeLessThan(260)
+
+    // Unordered seeks inside already-cached range should hit the cache (1 evaluation per seek).
+    const beforeUnordered = evalCount
+    const probeTimes = [1.6, 0.2, 1.1, 1.6, 0, 2.0, 0.7]
+    for (const time of probeTimes) {
+      const fresh = bipedRig(walkTracks, 1.0, (t, r) => { r.position.z = -t * 1.2 })
+      fresh.animation.seek(e, time, false)
+      cached.animation.seek(e, time, false)
+      for (const side of ['left', 'right'] as const) {
+        for (const bone of ['hip', 'knee', 'foot'] as const) {
+          fresh[side][bone].updateWorldMatrix(true, false)
+          cached[side][bone].updateWorldMatrix(true, false)
+          expect(cached[side][bone].matrixWorld.elements).toEqual(fresh[side][bone].matrixWorld.elements)
+        }
+      }
+      fresh.animation.dispose()
+    }
+    expect(evalCount - beforeUnordered).toBeLessThanOrEqual(probeTimes.length)
+
+    // Mutating animation settings invalidates the contact cache and matches a fresh rig.
+    e.animationOffset = 0.4
+    e.animationSpeed = 1.5
+    const freshUpdated = bipedRig(walkTracks, 1.0, (t, r) => { r.position.z = -t * 1.2 })
+    freshUpdated.animation.seek(e, 1.2, false)
+    cached.animation.seek(e, 1.2, false)
+    for (const side of ['left', 'right'] as const) {
+      for (const bone of ['hip', 'knee', 'foot'] as const) {
+        freshUpdated[side][bone].updateWorldMatrix(true, false)
+        cached[side][bone].updateWorldMatrix(true, false)
+        expect(cached[side][bone].matrixWorld.elements).toEqual(freshUpdated[side][bone].matrixWorld.elements)
+      }
+    }
+    freshUpdated.animation.dispose()
+    cached.animation.dispose()
+  })
 })

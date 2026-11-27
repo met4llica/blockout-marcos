@@ -10,6 +10,8 @@ export class ModelAnimation {
   private readonly sample = new THREE.Vector3()
   private readonly feet: FootLock
   private readonly clipFloors = new WeakMap<THREE.AnimationClip, number>()
+  private readonly worldAtIds = new WeakMap<object, number>()
+  private nextWorldAtId = 1
   private warnedMissingFeet = false
   private active?: THREE.AnimationClip
 
@@ -92,7 +94,54 @@ export class ModelAnimation {
     return unscaled * scaleY
   }
 
-  seek(entity: Entity, shotTime: number, hasMarks: boolean, offsetOverride?: number, worldAt?: (time: number) => FootSampleResult | void): void {
+  invalidateFootLock(): void {
+    this.feet.invalidate()
+  }
+
+  private worldAtKey(fn?: (time: number) => FootSampleResult | void): number {
+    if (!fn) return 0
+    let id = this.worldAtIds.get(fn)
+    if (id === undefined) {
+      id = this.nextWorldAtId++
+      this.worldAtIds.set(fn, id)
+    }
+    return id
+  }
+
+  private footLockCacheKey(
+    entity: Entity,
+    hasMarks: boolean,
+    offsetOverride: number | undefined,
+    worldAt: ((time: number) => FootSampleResult | void) | undefined,
+    floor: number | undefined,
+    cacheVersion: string | number | undefined
+  ): string {
+    const clip = selectModelClip(this.clips, entity.animationClip)
+    const t = entity.transform
+    const al = entity.attachedLocal
+    return [
+      cacheVersion ?? '',
+      clip?.name ?? '',
+      offsetOverride ?? entity.animationOffset ?? 0,
+      entity.animationSpeed ?? 1,
+      hasMarks ? 1 : 0,
+      t.position.x, t.position.y, t.position.z, t.rotationY, t.scale,
+      entity.forwardAxis ?? '-Z',
+      entity.attachedTo ?? '',
+      al ? `${al.x},${al.y},${al.z},${al.rotY}` : '',
+      floor ?? '',
+      this.worldAtKey(worldAt ?? this.worldAt)
+    ].join('|')
+  }
+
+  seek(
+    entity: Entity,
+    shotTime: number,
+    hasMarks: boolean,
+    offsetOverride?: number,
+    worldAt?: (time: number) => FootSampleResult | void,
+    cacheVersion?: string | number
+  ): void {
     this.feet.restore()
     if (entity.footLock && !this.feet.available && !this.warnedMissingFeet) {
       this.warnedMissingFeet = true
@@ -100,12 +149,13 @@ export class ModelAnimation {
     }
     if (entity.footLock) {
       const floor = this.clipFloor(entity, offsetOverride)
+      const cacheKey = this.footLockCacheKey(entity, hasMarks, offsetOverride, worldAt, floor, cacheVersion)
       this.feet.apply(shotTime, time => {
         const pose = (worldAt ?? this.worldAt)?.(time)
         this.samplePose(entity, time, hasMarks, offsetOverride)
         const attached = pose?.attached ?? (Boolean(entity.attachedTo) && !hasMarks)
         return { attached }
-      }, { clipFloor: floor })
+      }, { clipFloor: floor, cacheKey })
     } else this.samplePose(entity, shotTime, hasMarks, offsetOverride)
   }
 

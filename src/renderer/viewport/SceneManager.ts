@@ -120,6 +120,8 @@ export class SceneManager {
   private tintedMaterials: { mat: THREE.MeshStandardMaterial; emissive: number; intensity: number }[] = []
 
   private evaluator: ShotEvaluator | null = null
+  /** Monotonic revision incremented on every store sync to invalidate cached foot-lock contacts. */
+  private sceneRevision = 0
   private docScene: DocScene | null = null
   private shot: Shot | null = null
 
@@ -391,6 +393,7 @@ export class SceneManager {
   }
 
   private syncFromStore(): void {
+    this.sceneRevision++
     const s = this.currentState()
     const docScene = s.scene()
     const shot = s.shot()
@@ -620,7 +623,9 @@ export class SceneManager {
       visual.entity,
       this.currentState().time,
       this.modelUsesBlocking(entityId),
-      effectiveModelAnimationOffset(visual.entity, this.shot)
+      effectiveModelAnimationOffset(visual.entity, this.shot),
+      undefined,
+      this.sceneRevision
     )
     return info
   }
@@ -722,7 +727,9 @@ export class SceneManager {
           visual.entity,
           this.currentState().time,
           this.modelUsesBlocking(id),
-          effectiveModelAnimationOffset(visual.entity, this.shot)
+          effectiveModelAnimationOffset(visual.entity, this.shot),
+          undefined,
+          this.sceneRevision
         )
       }
       const sNow = this.currentState()
@@ -2328,7 +2335,9 @@ export class SceneManager {
         visual.entity,
         t,
         this.modelUsesBlocking(es.entityId),
-        effectiveModelAnimationOffset(visual.entity, this.shot)
+        effectiveModelAnimationOffset(visual.entity, this.shot),
+        undefined,
+        this.sceneRevision
       )
       // An active gizmo drag owns this object's transform — re-applying the
       // evaluator pose every frame would freeze the drag in place. Same for

@@ -2,8 +2,9 @@ import * as THREE from 'three'
 import { animationFootContact, footReleaseWeight, isSpinningInPlace, solveTwoBoneIK } from '@engine/foot-lock'
 
 type Leg = { hip: THREE.Bone; knee: THREE.Bone; foot: THREE.Bone }
+type ContactSnapshot = { planted: boolean; released: number; target: THREE.Vector3 }
 export interface FootSampleResult { attached?: boolean }
-export interface FootApplyOptions { clipFloor?: number }
+export interface FootApplyOptions { clipFloor?: number; cacheKey?: string }
 
 const point = (bone: THREE.Bone) => bone.getWorldPosition(new THREE.Vector3())
 const angleDiff = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.cos(a - b))
@@ -16,11 +17,17 @@ const findEntityRoot = (obj: THREE.Object3D): THREE.Object3D => {
   while (cur.parent && !(cur.parent instanceof THREE.Scene)) cur = cur.parent
   return cur
 }
+const cloneContacts = (list: readonly ContactSnapshot[]): ContactSnapshot[] =>
+  list.map(c => ({ planted: c.planted, released: c.released, target: c.target.clone() }))
 
 /** Samples absolute times so scrubbing, warm-up renders and exports share the same contacts. */
 export class FootLock {
   private readonly legs: Leg[] = []
   private undo: (() => void) | undefined
+  private cacheKey: string | null = null
+  private cacheTicks: ContactSnapshot[][] = []
+  private cacheLastPos: THREE.Vector3 | null = null
+  private cacheLastYaw = 0
 
   constructor(private readonly model: THREE.Object3D) {
     const bones: THREE.Bone[] = []
@@ -36,6 +43,13 @@ export class FootLock {
   }
 
   get available(): boolean { return this.legs.length >= 2 }
+
+  invalidate(): void {
+    this.cacheKey = null
+    this.cacheTicks = []
+    this.cacheLastPos = null
+    this.cacheLastYaw = 0
+  }
 
   /** Current vertical foot heights above the entity origin in world metres. */
   footHeights(): number[] {
@@ -55,28 +69,33 @@ export class FootLock {
 
   restore(): void { this.undo?.(); this.undo = undefined }
 
-  apply(time: number, sample: (time: number) => FootSampleResult | void, opts?: FootApplyOptions): void {
-    this.restore()
-    if (!this.available || time < 0) { sample(time); return }
-    const dt = 1 / 60, tick = Math.floor(time / dt)
+  private evaluateRange(
+    startTick: number,
+    endTick: number,
+    contacts: ContactSnapshot[],
+    prevPos: THREE.Vector3 | null,
+    prevYaw: number,
+    sample: (time: number) => FootSampleResult | void,
+    opts?: FootApplyOptions,
+    record?: ContactSnapshot[][]
+  ): { lastPos: THREE.Vector3 | null; lastYaw: number } {
+    const dt = 1 / 60
     const entityRoot = findEntityRoot(this.model)
-    const contacts = this.legs.map(() => ({ planted: false, released: -Infinity, target: new THREE.Vector3() }))
-
-    // Measure initial motion over [0, dt] so an idle spin starting at t=0 never plants on tick 0.
-    sample(dt)
-    const pos1 = entityRoot.getWorldPosition(new THREE.Vector3())
-    const yaw1 = worldYaw(entityRoot)
-
-    let prevPos: THREE.Vector3 | null = null
-    let prevYaw = 0
-    // Replay a fixed clock from the shot origin: hysteresis never depends on render order.
-    for (let i = 0; i <= tick; i++) {
+    let pos1: THREE.Vector3 | null = null
+    let yaw1 = 0
+    if (startTick === 0) {
+      // Measure initial motion over [0, dt] so an idle spin starting at t=0 never plants on tick 0.
+      sample(dt)
+      pos1 = entityRoot.getWorldPosition(new THREE.Vector3())
+      yaw1 = worldYaw(entityRoot)
+    }
+    for (let i = startTick; i <= endTick; i++) {
       const state = sample(i * dt)
       const rootPos = entityRoot.getWorldPosition(new THREE.Vector3())
       const rootYaw = worldYaw(entityRoot)
       const linearSpeed = prevPos
         ? Math.hypot(rootPos.x - prevPos.x, rootPos.z - prevPos.z) / dt
-        : Math.hypot(pos1.x - rootPos.x, pos1.z - rootPos.z) / dt
+        : Math.hypot(pos1!.x - rootPos.x, pos1!.z - rootPos.z) / dt
       const angularSpeed = prevPos
         ? angleDiff(rootYaw, prevYaw) / dt
         : angleDiff(yaw1, rootYaw) / dt
@@ -89,28 +108,64 @@ export class FootLock {
           contact.planted = false
           contact.released = -Infinity
         }
-        continue
-      }
-      if (isSpinningInPlace(linearSpeed, angularSpeed)) {
+      } else if (isSpinningInPlace(linearSpeed, angularSpeed)) {
         for (const contact of contacts) {
           if (contact.planted) contact.released = i * dt
           contact.planted = false
         }
-        continue
+      } else {
+        const positions = this.legs.map(leg => point(leg.foot))
+        const baseY = (this.model.parent ?? this.model).getWorldPosition(new THREE.Vector3()).y
+        const heights = positions.map(p => p.y - baseY)
+        const lowest = Math.min(...heights)
+        const floor = opts?.clipFloor ?? lowest
+        const maxGroundHeight = Math.max(0.05, this.legLength() * 0.25)
+        contacts.forEach((contact, index) => {
+          const planted = animationFootContact(heights[index]!, lowest, contact.planted, floor, maxGroundHeight)
+          if (planted && !contact.planted) contact.target.copy(positions[index]!)
+          if (!planted && contact.planted) contact.released = i * dt
+          contact.planted = planted
+        })
       }
+      if (record) record[i] = cloneContacts(contacts)
+    }
+    return { lastPos: prevPos, lastYaw: prevYaw }
+  }
 
-      const positions = this.legs.map(leg => point(leg.foot))
-      const baseY = (this.model.parent ?? this.model).getWorldPosition(new THREE.Vector3()).y
-      const heights = positions.map(p => p.y - baseY)
-      const lowest = Math.min(...heights)
-      const floor = opts?.clipFloor ?? lowest
-      const maxGroundHeight = Math.max(0.05, this.legLength() * 0.25)
-      contacts.forEach((contact, index) => {
-        const planted = animationFootContact(heights[index]!, lowest, contact.planted, floor, maxGroundHeight)
-        if (planted && !contact.planted) contact.target.copy(positions[index]!)
-        if (!planted && contact.planted) contact.released = i * dt
-        contact.planted = planted
-      })
+  apply(time: number, sample: (time: number) => FootSampleResult | void, opts?: FootApplyOptions): void {
+    this.restore()
+    if (!this.available || time < 0) { sample(time); return }
+    const dt = 1 / 60, tick = Math.floor(time / dt)
+    let contacts: ContactSnapshot[]
+    if (opts?.cacheKey !== undefined) {
+      if (opts.cacheKey !== this.cacheKey) {
+        this.cacheKey = opts.cacheKey
+        this.cacheTicks = []
+        this.cacheLastPos = null
+        this.cacheLastYaw = 0
+      }
+      if (tick >= this.cacheTicks.length) {
+        const start = this.cacheTicks.length
+        const working = start > 0
+          ? cloneContacts(this.cacheTicks[start - 1]!)
+          : this.legs.map(() => ({ planted: false, released: -Infinity, target: new THREE.Vector3() }))
+        const tail = this.evaluateRange(
+          start,
+          tick,
+          working,
+          this.cacheLastPos,
+          this.cacheLastYaw,
+          sample,
+          opts,
+          this.cacheTicks
+        )
+        this.cacheLastPos = tail.lastPos?.clone() ?? null
+        this.cacheLastYaw = tail.lastYaw
+      }
+      contacts = this.cacheTicks[tick]!
+    } else {
+      contacts = this.legs.map(() => ({ planted: false, released: -Infinity, target: new THREE.Vector3() }))
+      this.evaluateRange(0, tick, contacts, null, 0, sample, opts)
     }
     const now = sample(time)
     if (now?.attached) return
