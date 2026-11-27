@@ -632,7 +632,7 @@ export class SceneManager {
       model.updateMatrixWorld(true)
       const bounds = new THREE.Box3().setFromObject(model)
       const height = Number((bounds.max.y - bounds.min.y).toFixed(4))
-      return Number.isFinite(height) && height > 0.05 ? height : undefined
+      return Number.isFinite(height) && height > 0 ? height : undefined
     } finally {
       this.disposeEntityObject(model)
     }

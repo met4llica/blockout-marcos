@@ -6,6 +6,16 @@ const mul = (a: V3, s: number): V3 => ({ x: a.x * s, y: a.y * s, z: a.z * s })
 const dot = (a: V3, b: V3) => a.x * b.x + a.y * b.y + a.z * b.z
 const length = (a: V3) => Math.hypot(a.x, a.y, a.z)
 
+/** Clip-space height comparison: independent of blocking speed and world translation. */
+export function animationFootContact(height: number, lowest: number, wasPlanted: boolean): boolean {
+  return height - lowest <= (wasPlanted ? 0.045 : 0.02)
+}
+
+export function footReleaseWeight(seconds: number): number {
+  const t = Math.max(0, Math.min(1, seconds / 0.1))
+  return 1 - t * t * (3 - 2 * t)
+}
+
 /** World-space metres/seconds. Fixed samples, never previous rendered frames. */
 export function footContact(previous: V3, current: V3, dt: number, speed = 0.2, height = 0.12): boolean {
   return dt > 0 && current.y <= height && current.y >= -height && length(sub(current, previous)) / dt < speed

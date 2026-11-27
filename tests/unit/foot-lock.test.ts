@@ -1,22 +1,45 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
-import { footContact, solveTwoBoneIK } from '../../src/engine/foot-lock'
+import { animationFootContact, footContact, footReleaseWeight, solveTwoBoneIK } from '../../src/engine/foot-lock'
 import { createEntity, createProject, parseProject, serializeProject, validateProject } from '../../src/engine/schema'
 import { ModelAnimation } from '../../src/renderer/viewport/ModelAnimation'
 
-function rig() {
+function rig(speed = 0.05) {
   const root = new THREE.Group(), stage = new THREE.Group(), model = new THREE.Group()
   const hip = new THREE.Bone(), knee = new THREE.Bone(), foot = new THREE.Bone()
   hip.name = 'LeftUpLeg'; knee.name = 'LeftLeg'; foot.name = 'LeftFoot'
   hip.position.set(0, 1.6, 0); knee.position.set(0, -0.8, 0.3); foot.position.set(0, -0.8, -0.3)
   hip.add(knee); knee.add(foot); model.add(hip); stage.add(model); root.add(stage)
   const clip = new THREE.AnimationClip('Slip', 2, [new THREE.VectorKeyframeTrack('LeftUpLeg.position', [0, 2], [0, 1.6, 0, 0.1, 1.6, 0])])
-  const animation = new ModelAnimation(stage, model, [clip], time => { root.position.x = time * 0.05 })
+  const animation = new ModelAnimation(stage, model, [clip], time => { root.position.x = time * speed })
   return { root, hip, knee, foot, animation }
 }
 const entity = () => Object.assign(createEntity('custom.test', 'Test', { x: 0, y: 0, z: 0 }), { footLock: true })
 
 describe('foot lock', () => {
+  it('uses relative animation height with hysteresis and a continuous three-frame release', () => {
+    expect(animationFootContact(0.03, 0, false)).toBe(false)
+    expect(animationFootContact(0.03, 0, true)).toBe(true)
+    expect(animationFootContact(0.05, 0, true)).toBe(false)
+    expect(animationFootContact(10.01, 10, false)).toBe(true)
+    expect(footReleaseWeight(0)).toBe(1)
+    expect(footReleaseWeight(0.05)).toBeCloseTo(0.5)
+    expect(footReleaseWeight(0.1)).toBe(0)
+    expect(footReleaseWeight(1)).toBe(0)
+  })
+  it('pins a low animated foot even when blocking speed exceeds the old world-speed threshold', () => {
+    const view = rig(1.2), e = entity()
+    view.animation.seek(e, 0, false)
+    const anchor = view.foot.getWorldPosition(new THREE.Vector3())
+    for (const time of [0.1, 0.03, 0.1]) {
+      view.animation.seek(e, time, false)
+      expect(view.foot.getWorldPosition(new THREE.Vector3()).distanceTo(anchor)).toBeLessThan(1e-10)
+    }
+    e.footLock = false
+    view.animation.seek(e, 0.1, false)
+    expect(view.foot.getWorldPosition(new THREE.Vector3()).distanceTo(anchor)).toBeGreaterThan(0.1)
+    view.animation.dispose()
+  })
   it('detects slow grounded synthetic curves, releases fast or lifted feet', () => {
     const p = { x: 0, y: 0.03, z: 0 }
     expect(footContact(p, { ...p, x: 0.001 }, 1 / 60)).toBe(true)

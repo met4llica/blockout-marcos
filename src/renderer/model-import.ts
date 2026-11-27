@@ -48,7 +48,7 @@ export async function importModel(
     entity.params = { ...entity.params, autoNormalizedScale: entity.transform.scale }
   }
   if (extras.rotationY !== undefined) entity.transform.rotationY = extras.rotationY
-  if (measuredHeight !== undefined && Number.isFinite(measuredHeight) && measuredHeight > 0.05) {
+  if (measuredHeight !== undefined && Number.isFinite(measuredHeight) && measuredHeight > 0) {
     entity.params = { ...entity.params, measuredHeight }
   }
   // Unique labels prevent independent imports from coalescing into one undo step.

@@ -32,7 +32,7 @@ describe('atomic model import', () => {
     const id = await importModel('walk.fbx', { x: 0, y: 0, z: 0 })
     const e = useStore.getState().scene()!.entities.find(e => e.id === id)!
     expect(e.transform.scale * height).toBeCloseTo(1.75)
-    expect(e.params.autoNormalizedScale).toBe(e.transform.scale)
+    expect(e.params?.autoNormalizedScale).toBe(e.transform.scale)
     const explicit = await importModel('walk.fbx', { x: 0, y: 0, z: 0 }, {}, { scale: 1 })
     expect(useStore.getState().scene()!.entities.find(e => e.id === explicit)!.transform.scale).toBe(1)
   })

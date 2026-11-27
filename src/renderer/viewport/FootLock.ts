@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { footContact, solveTwoBoneIK } from '@engine/foot-lock'
+import { animationFootContact, footReleaseWeight, solveTwoBoneIK } from '@engine/foot-lock'
 
 type Leg = { hip: THREE.Bone; knee: THREE.Bone; foot: THREE.Bone }
 const point = (bone: THREE.Bone) => bone.getWorldPosition(new THREE.Vector3())
@@ -9,7 +9,7 @@ export class FootLock {
   private readonly legs: Leg[] = []
   private undo: (() => void) | undefined
 
-  constructor(model: THREE.Object3D) {
+  constructor(private readonly model: THREE.Object3D) {
     const bones: THREE.Bone[] = []
     model.traverse(node => { if (node instanceof THREE.Bone) bones.push(node) })
     for (const side of [/left|izq|(?:^|[_.-])l(?:$|[_.-])|(?:foot|ankle|toe)l$/i, /right|der|(?:^|[_.-])r(?:$|[_.-])|(?:foot|ankle|toe)r$/i]) {
@@ -30,26 +30,29 @@ export class FootLock {
     this.restore()
     if (!this.available || time < 0) { sample(time); return }
     const dt = 1 / 60, tick = Math.floor(time / dt)
-    const targets = new Map<Leg, THREE.Vector3>()
-    let pending = [...this.legs]
-    // Walk back only through the current stance. No mutable history or frame-order cache.
-    for (let i = tick; i >= 0 && pending.length; i--) {
-      sample((i + 1) * dt)
-      const next = pending.map(leg => point(leg.foot))
+    const contacts = this.legs.map(() => ({ planted: false, released: -Infinity, target: new THREE.Vector3() }))
+    // Replay a fixed clock from the shot origin: hysteresis never depends on render order.
+    for (let i = 0; i <= tick; i++) {
       sample(i * dt)
-      pending = pending.filter((leg, index) => {
-        const current = point(leg.foot)
-        if (!footContact(current, next[index]!, dt)) return false
-        targets.set(leg, current)
-        return true
+      const positions = this.legs.map(leg => point(leg.foot))
+      const scale = this.model.getWorldScale(new THREE.Vector3()).y
+      const heights = positions.map(p => this.model.worldToLocal(p.clone()).y * scale)
+      const lowest = Math.min(...heights)
+      contacts.forEach((contact, index) => {
+        const planted = animationFootContact(heights[index]!, lowest, contact.planted)
+        if (planted && !contact.planted) contact.target.copy(positions[index]!)
+        if (!planted && contact.planted) contact.released = i * dt
+        contact.planted = planted
       })
     }
     sample(time)
     const saved = this.legs.map(leg => ({ leg, hip: leg.hip.quaternion.clone(), knee: leg.knee.quaternion.clone(), foot: leg.foot.quaternion.clone() }))
     this.undo = () => { for (const s of saved) { s.leg.hip.quaternion.copy(s.hip); s.leg.knee.quaternion.copy(s.knee); s.leg.foot.quaternion.copy(s.foot) } }
-    for (const leg of this.legs) {
-      const target = targets.get(leg)
-      if (!target) continue
+    for (const [index, leg] of this.legs.entries()) {
+      const contact = contacts[index]!
+      const weight = contact.planted ? 1 : footReleaseWeight(time - contact.released)
+      if (weight <= 0) continue
+      const target = point(leg.foot).lerp(contact.target, weight)
       const orientation = leg.foot.getWorldQuaternion(new THREE.Quaternion())
       const solution = solveTwoBoneIK(point(leg.hip), point(leg.knee), point(leg.foot), target)
       this.aim(leg.hip, leg.knee, new THREE.Vector3(solution.knee.x, solution.knee.y, solution.knee.z))
