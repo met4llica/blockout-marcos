@@ -400,4 +400,61 @@ describe('foot lock', () => {
 
     view.animation.dispose()
   })
+
+  it('preserves the original forward knee bend plane and uses entity heading fallback for straight legs', () => {
+    const distance = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) =>
+      Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
+
+    // Character facing -Z: animated knee is slightly forward (-Z), reachable target sits further in -Z so hip->target passes in front of animated knee.
+    const hip = { x: 0, y: 0.95, z: 0 }
+    const knee = { x: 0, y: 0.475, z: -0.05 }
+    const foot = { x: 0, y: 0, z: 0 }
+    const target = { x: 0, y: 0.15, z: -0.30 }
+    const solved = solveTwoBoneIK(hip, knee, foot, target)
+    // Midpoint of hip->target has z = -0.15; knee must stay forward (< -0.25), not flip behind (> 0).
+    expect(solved.knee.z).toBeLessThan(-0.25)
+    expect(distance(hip, solved.knee)).toBeCloseTo(distance(hip, knee), 10)
+    expect(distance(solved.knee, solved.foot)).toBeCloseTo(distance(knee, foot), 10)
+
+    // Straight leg fallback must respect entity heading (default heading 0 -> -Z; heading PI/2 -> -X).
+    const sHip = { x: 0, y: 1.0, z: 0 }, sKnee = { x: 0, y: 0.5, z: 0 }, sFoot = { x: 0, y: 0, z: 0 }
+    const straightDefault = solveTwoBoneIK(sHip, sKnee, sFoot, { x: 0, y: 0.15, z: 0 })
+    expect(straightDefault.knee.z).toBeLessThan(-0.1)
+
+    const straightLeft = solveTwoBoneIK(sHip, sKnee, sFoot, { x: 0, y: 0.15, z: 0 }, { x: -1, y: 0, z: 0 })
+    expect(straightLeft.knee.x).toBeLessThan(-0.1)
+    expect(Math.abs(straightLeft.knee.z)).toBeLessThan(1e-6)
+
+    // End-to-end two-legged straight rig rotated to heading PI/2 (-X): FootLock bends knees toward -X, not +Z.
+    const root = new THREE.Group(), stage = new THREE.Group(), model = new THREE.Group()
+    const hips = new THREE.Bone()
+    hips.name = 'Hips'; hips.position.set(0, 1.0, 0)
+    const makeStraightLeg = (side: 'Left' | 'Right', x: number) => {
+      const h = new THREE.Bone(), k = new THREE.Bone(), f = new THREE.Bone()
+      h.name = `${side}UpLeg`; k.name = `${side}Leg`; f.name = `${side}Foot`
+      h.position.set(x, 0, 0); k.position.set(0, -0.5, 0); f.position.set(0, -0.5, 0)
+      h.add(k); k.add(f); hips.add(h)
+      return { h, k, f }
+    }
+    const left = makeStraightLeg('Left', -0.15)
+    makeStraightLeg('Right', 0.15)
+    model.add(hips); stage.add(model); root.add(stage)
+    const clip = new THREE.AnimationClip('Dip', 1, [
+      new THREE.VectorKeyframeTrack('Hips.position', [0, 1], [0, 1.0, 0, 0, 1.0, 0])
+    ])
+    const anim = new ModelAnimation(stage, model, [clip], time => {
+      root.rotation.y = Math.PI / 2 // forward = (-1, 0, 0)
+      root.position.set(0, -time * 0.3, 0)
+    })
+    anim.seek(entity(), 0.5, false)
+    const hipW = left.h.getWorldPosition(new THREE.Vector3())
+    const kneeW = left.k.getWorldPosition(new THREE.Vector3())
+    const footW = left.f.getWorldPosition(new THREE.Vector3())
+    const midX = (hipW.x + footW.x) / 2
+    const midZ = (hipW.z + footW.z) / 2
+    // Knee must bend forward along -X (x < midX), not sideways along +Z.
+    expect(kneeW.x).toBeLessThan(midX - 0.05)
+    expect(Math.abs(kneeW.z - midZ)).toBeLessThan(0.05)
+    anim.dispose()
+  })
 })

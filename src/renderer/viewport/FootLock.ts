@@ -185,6 +185,9 @@ export class FootLock {
     }
     const now = sample(time)
     if (now?.attached) return
+    const entityRoot = findEntityRoot(this.model)
+    const forwardVec = new THREE.Vector3(0, 0, -1).applyQuaternion(entityRoot.getWorldQuaternion(new THREE.Quaternion()))
+    const forwardHint = { x: forwardVec.x, y: forwardVec.y, z: forwardVec.z }
     const saved = this.legs.map(leg => ({ leg, hip: leg.hip.quaternion.clone(), knee: leg.knee.quaternion.clone(), foot: leg.foot.quaternion.clone() }))
     this.undo = () => { for (const s of saved) { s.leg.hip.quaternion.copy(s.hip); s.leg.knee.quaternion.copy(s.knee); s.leg.foot.quaternion.copy(s.foot) } }
     for (const [index, leg] of this.legs.entries()) {
@@ -193,7 +196,7 @@ export class FootLock {
       if (weight <= 0) continue
       const target = point(leg.foot).lerp(contact.target, weight)
       const orientation = leg.foot.getWorldQuaternion(new THREE.Quaternion())
-      const solution = solveTwoBoneIK(point(leg.hip), point(leg.knee), point(leg.foot), target)
+      const solution = solveTwoBoneIK(point(leg.hip), point(leg.knee), point(leg.foot), target, forwardHint)
       this.aim(leg.hip, leg.knee, new THREE.Vector3(solution.knee.x, solution.knee.y, solution.knee.z))
       this.aim(leg.knee, leg.foot, new THREE.Vector3(solution.foot.x, solution.foot.y, solution.foot.z))
       const parent = leg.foot.parent!.getWorldQuaternion(new THREE.Quaternion())
