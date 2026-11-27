@@ -2336,17 +2336,10 @@ export class SceneManager {
       const visual = this.visuals.get(es.entityId)
       if (!visual) continue
       visual.root.visible = es.visible !== false
-      visual.animation?.seek(
-        visual.entity,
-        t,
-        this.modelUsesBlocking(es.entityId),
-        effectiveModelAnimationOffset(visual.entity, this.shot),
-        undefined,
-        this.sceneRevision
-      )
       // An active gizmo drag owns this object's transform — re-applying the
-      // evaluator pose every frame would freeze the drag in place. Same for
-      // every member of a live group drag and a puppeteered recording target.
+      // evaluator pose (or foot-lock worldAt replay) every frame would freeze
+      // the drag in place. Same for every member of a live group drag and a
+      // puppeteered recording target.
       if (this.transform.dragging && this.dragStart?.has(es.entityId)) continue
       if (this.transform.dragging && this.transform.object === visual.root) continue
       if (puppeteering === es.entityId) continue
@@ -2358,6 +2351,14 @@ export class SceneManager {
         visual.root.position.y = visual.entity.transform.position.y
       }
       visual.root.rotation.y = es.heading
+      visual.animation?.seek(
+        visual.entity,
+        t,
+        this.modelUsesBlocking(es.entityId),
+        effectiveModelAnimationOffset(visual.entity, this.shot),
+        undefined,
+        this.sceneRevision
+      )
       // Stage-level pose (params.pose: a person sits on the bus without any
       // marks) and manual joint offsets (params.joint_*: fight/dance poses).
       const params = visual.entity.params

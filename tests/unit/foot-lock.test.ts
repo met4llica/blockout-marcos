@@ -4,6 +4,7 @@ import { ShotEvaluator } from '../../src/engine/evaluate'
 import { animationFootContact, footContact, footReleaseWeight, solveTwoBoneIK } from '../../src/engine/foot-lock'
 import { createActorMark, createEntity, createProject, parseProject, serializeProject, validateProject } from '../../src/engine/schema'
 import { ModelAnimation } from '../../src/renderer/viewport/ModelAnimation'
+import { SceneManager } from '../../src/renderer/viewport/SceneManager'
 
 function rig(speed = 0.05) {
   const root = new THREE.Group(), stage = new THREE.Group(), model = new THREE.Group()
@@ -327,5 +328,76 @@ describe('foot lock', () => {
     }
     freshUpdated.animation.dispose()
     cached.animation.dispose()
+  })
+
+  it('does not let footLock seek overwrite gizmo drag, group drag, or puppeteering in SceneManager.applyTime', () => {
+    const doc = createProject('GizmoDrag')
+    const scene = doc.scenes[0]!
+    const shot = scene.shots[0]!
+    const actor = Object.assign(createEntity('custom.hero', 'Hero', { x: 0, y: 0, z: 0 }), {
+      sourceFile: 'assets/hero.glb',
+      footLock: true
+    })
+    scene.entities.push(actor)
+    const evaluator = new ShotEvaluator(scene, shot)
+
+    const tracks = [new THREE.VectorKeyframeTrack('Hips.position', [0, 2], [0, 1.0, 0, 0, 1.0, 0])]
+    const view = bipedRig(tracks, 2, (time, r) => {
+      const pose = evaluator.evaluate(time).entities.find(es => es.entityId === actor.id)
+      if (!pose) return
+      r.position.set(pose.position.x, pose.position.y, pose.position.z)
+      r.rotation.y = pose.heading
+    })
+    const visual = {
+      entity: actor,
+      built: { group: view.stage, setTint: () => undefined },
+      orient: new THREE.Group(),
+      root: view.root,
+      animation: view.animation
+    }
+
+    const runApplyTime = (opts: { dragging?: boolean; dragObject?: THREE.Object3D | null; groupDrag?: boolean; puppeteering?: boolean }) => {
+      const fake = {
+        evaluator,
+        shot,
+        docScene: scene,
+        sceneRevision: 1,
+        visuals: new Map([[actor.id, visual]]),
+        transform: { dragging: Boolean(opts.dragging), object: opts.dragObject ?? null },
+        dragStart: opts.groupDrag ? new Map([[actor.id, { pos: new THREE.Vector3(0, 0, 0), rotY: 0 }]]) : null,
+        dragAnchorId: null,
+        recTarget: opts.puppeteering ? actor.id : 'camera',
+        shotCam: new THREE.PerspectiveCamera(),
+        cameraBody: new THREE.Group(),
+        currentState: () => ({ recording: Boolean(opts.puppeteering) }),
+        modelUsesBlocking: () => false,
+        entityHasTrack: () => false,
+        updateVfxCues: () => undefined
+      }
+      ;(SceneManager.prototype as unknown as { applyTime(t: number): void }).applyTime.call(fake, 0.5)
+    }
+
+    // 1. Direct gizmo drag on visual.root
+    view.root.position.set(4.5, 0, -2.25)
+    view.root.rotation.y = 0.75
+    runApplyTime({ dragging: true, dragObject: view.root })
+    expect(view.root.position.toArray()).toEqual([4.5, 0, -2.25])
+    expect(view.root.rotation.y).toBeCloseTo(0.75)
+
+    // 2. Group gizmo drag via dragStart
+    view.root.position.set(-3, 0, 1.5)
+    view.root.rotation.y = -0.4
+    runApplyTime({ dragging: true, groupDrag: true })
+    expect(view.root.position.toArray()).toEqual([-3, 0, 1.5])
+    expect(view.root.rotation.y).toBeCloseTo(-0.4)
+
+    // 3. Live puppeteering recording
+    view.root.position.set(2.1, 0, -6.4)
+    view.root.rotation.y = 1.2
+    runApplyTime({ puppeteering: true })
+    expect(view.root.position.toArray()).toEqual([2.1, 0, -6.4])
+    expect(view.root.rotation.y).toBeCloseTo(1.2)
+
+    view.animation.dispose()
   })
 })
