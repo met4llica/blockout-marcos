@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three'
+import { ModelAnimation } from '../../src/renderer/viewport/ModelAnimation'
 import { importModel } from '../../src/renderer/model-import'
 import { useStore } from '../../src/renderer/store'
 
@@ -25,6 +27,39 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('atomic model import', () => {
+  it('publishes final options before root measurement and undoes the entire import once', async () => {
+    const stage = new THREE.Group(), model = new THREE.Group(), bone = new THREE.Bone()
+    bone.name = 'Root'
+    const mesh = new THREE.SkinnedMesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial())
+    mesh.add(bone)
+    mesh.bind(new THREE.Skeleton([bone]))
+    model.add(mesh)
+    stage.add(model)
+    const animation = new ModelAnimation(stage, model, [new THREE.AnimationClip('Walk', 1, [
+      new THREE.VectorKeyframeTrack('Root.position', [0, 1], [0, 0, 0, 1, 0, 0])
+    ])])
+    const speeds: number[] = []
+    const unsubscribe = useStore.subscribe(state => {
+      const entity = state.scene()?.entities[0]
+      if (entity) speeds.push(animation.rootMotion(entity)!.rootSpeed)
+    })
+    try {
+      await importModel('audit.glb', { x: 0, y: 0, z: 0 }, {}, {
+        scale: 3, forwardAxis: '+Z', excludeFromExport: true
+      })
+      expect(speeds.length).toBeGreaterThan(0)
+      expect(speeds.every(speed => Math.abs(speed - 3) < 0.001)).toBe(true)
+      expect(useStore.getState().scene()!.entities[0]).toMatchObject({
+        transform: { scale: 3 }, forwardAxis: '+Z', excludeFromExport: true
+      })
+      expect(useStore.getState().undoStack).toHaveLength(1)
+      useStore.getState().undo()
+      expect(useStore.getState().scene()!.entities).toEqual([])
+      useStore.getState().redo()
+      expect(useStore.getState().scene()!.entities[0]!.transform.scale).toBe(3)
+    } finally { unsubscribe(); animation.dispose() }
+  })
+
   it('commits metadata once after measurement, preserves interleaved edits and supports complete undo/redo', async () => {
     const measurement = deferred<number>()
     mock.measure.mockReturnValue(measurement.promise)

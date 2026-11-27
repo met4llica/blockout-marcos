@@ -501,23 +501,12 @@ async function execute(action: string, params: Params): Promise<unknown> {
         y: 0,
         z: numberParam(params, 'z') ?? 0
       }, modelAnimationParams(params), {
+        scale, forwardAxis, excludeFromExport,
         ...(label ? { label } : {}),
         ...(rotationDeg !== undefined ? { rotationY: toRad(rotationDeg) } : {}),
         ...(acting ? { acting } : {}),
         ...(propsInHand ? { propsInHand } : {})
       })
-      if (excludeFromExport || scale !== undefined || forwardAxis !== undefined) {
-        useStore.getState().mutate('agent: import model options', (doc) => {
-          for (const scene of doc.scenes) {
-            const e = scene.entities.find((en) => en.id === entityId)
-            if (!e) continue
-            if (excludeFromExport) e.excludeFromExport = true
-            if (scale !== undefined) e.transform.scale = scale
-            if (forwardAxis === '+Z') e.forwardAxis = '+Z'
-            else if (forwardAxis === '-Z') delete e.forwardAxis
-          }
-        })
-      }
       return { entityId, animationClips: (await getSceneManager()?.modelClips(entityId)) ?? [] }
     }
 
