@@ -710,7 +710,13 @@ export class SceneManager {
           used.add(unique)
           if (clip.name !== unique) clip.name = unique
         })
-        visual.animation = new ModelAnimation(stage, model, clips)
+        visual.animation = new ModelAnimation(stage, model, clips, time => {
+          const pose = this.evaluator?.evaluate(time).entities.find(e => e.entityId === id)
+          if (!pose) return
+          visual.root.position.set(pose.position.x, pose.position.y, pose.position.z)
+          if (!this.entityHasTrack(id) && !visual.entity.attachedTo) visual.root.position.y = visual.entity.transform.position.y
+          visual.root.rotation.y = pose.heading
+        }, () => useStore.getState().toast(`${visual.entity.name}: foot-lock unavailable; no foot/ankle/toe leg chains found.`, 'error'))
         visual.animation.seek(
           visual.entity,
           this.currentState().time,

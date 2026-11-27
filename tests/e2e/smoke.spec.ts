@@ -188,6 +188,39 @@ test('imports a skinned GLB and sidecar glTF and seeks the same pose in the view
     return { exportY, earlierY, equal: a.every((value, i) => value === b[i]) }
   }, entityId)
   expect(report).toEqual({ exportY: 2, earlierY: 1, equal: true })
+
+  // A visible skinned triangle on a genuine thigh/knee/ankle chain.
+  const feetBinary = Buffer.from(binary)
+  for (const offset of [36, 40, 44]) feetBinary[offset] = 2
+  new Float32Array(feetBinary.buffer, feetBinary.byteOffset + 104, 6).set([0, 1.6, 0, 0.1, 1.6, 0])
+  const feetPath = join(smokeDir, 'feet.gltf')
+  writeFileSync(join(smokeDir, 'feet.bin'), feetBinary)
+  writeFileSync(feetPath, JSON.stringify({ ...document,
+    buffers: [{ byteLength: feetBinary.length, uri: 'feet.bin' }],
+    nodes: [{ name: 'Body', mesh: 0, skin: 0 },
+      { name: 'LeftUpLeg', children: [2], translation: [0, 1.6, 0] },
+      { name: 'LeftLeg', children: [3], translation: [0, -0.8, 0.3] },
+      { name: 'LeftFoot', translation: [0, -0.8, -0.3] }],
+    skins: [{ joints: [1, 2, 3] }]
+  }))
+  const feet = await control<Model>('import_model', { sourcePath: feetPath, x: 2, z: -2, footLock: true })
+  const locked = await page.evaluate(id => {
+    const w = window as unknown as {
+      __blockout_scene: { scene: Object3D }
+      __blockout: { renderRawForTest(t: number): number[] }
+    }
+    const foot = w.__blockout_scene.scene.children.find(o => o.userData.entityId === id)!.getObjectByName('LeftFoot')!
+    const a = w.__blockout.renderRawForTest(0.8)
+    const anchor = foot.getWorldPosition(foot.position.clone()).toArray()
+    w.__blockout.renderRawForTest(1.3)
+    const later = foot.getWorldPosition(foot.position.clone()).toArray()
+    w.__blockout.renderRawForTest(0)
+    const b = w.__blockout.renderRawForTest(0.8)
+    return { equal: a.every((v, i) => v === b[i]), error: Math.max(...anchor.map((v, i) => Math.abs(v - later[i]!))) }
+  }, feet.entityId)
+  expect(locked.equal).toBe(true)
+  expect(locked.error).toBeLessThan(1e-6)
+
 })
 
 test('exports a real package: video + stills + prompt + metadata', async () => {

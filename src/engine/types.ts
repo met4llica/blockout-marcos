@@ -97,6 +97,8 @@ export interface Entity {
   /** Starting phase in clip seconds and playback rate (zero freezes). */
   animationOffset?: number
   animationSpeed?: number
+  /** Deterministic world-space stance IK for imported skeletons. Default false. */
+  footLock?: boolean
   /** Optional short performance direction (e.g. "confident pace, slight smirk"). */
   acting?: string
   /** Optional held prop description (e.g. "holding a fan of bills in right hand"). */

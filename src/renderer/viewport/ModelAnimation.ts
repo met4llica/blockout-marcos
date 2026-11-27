@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { FootLock } from './FootLock'
 import { modelClipTime, selectModelClip } from '@engine/model-animation'
 import type { Entity } from '@engine/types'
 
@@ -7,13 +8,18 @@ export class ModelAnimation {
   private readonly motionRoot: THREE.Bone | undefined
   private readonly start = new THREE.Vector3()
   private readonly sample = new THREE.Vector3()
+  private readonly feet: FootLock
+  private warnedMissingFeet = false
   private active?: THREE.AnimationClip
 
   constructor(
     private readonly stage: THREE.Group,
     private readonly model: THREE.Object3D,
-    private readonly clips: readonly THREE.AnimationClip[]
+    private readonly clips: readonly THREE.AnimationClip[],
+    private readonly worldAt?: (time: number) => void,
+    private readonly warnMissingFeet: () => void = () => console.warn('Foot lock unavailable: no foot/ankle/toe leg chains found.')
   ) {
+    this.feet = new FootLock(model)
     this.mixer = new THREE.AnimationMixer(model)
     let motionRoot: THREE.Bone | undefined
     model.traverse((node) => {
@@ -24,6 +30,8 @@ export class ModelAnimation {
     })
     this.motionRoot = motionRoot
   }
+
+  get footLockAvailable(): boolean { return this.feet.available }
 
   names(): string[] {
     return this.clips.map(clip => clip.name)
@@ -41,7 +49,21 @@ export class ModelAnimation {
     }
   }
 
-  seek(entity: Entity, shotTime: number, hasMarks: boolean, offsetOverride?: number): void {
+  seek(entity: Entity, shotTime: number, hasMarks: boolean, offsetOverride?: number, worldAt?: (time: number) => void): void {
+    this.feet.restore()
+    if (entity.footLock && !this.feet.available && !this.warnedMissingFeet) {
+      this.warnedMissingFeet = true
+      this.warnMissingFeet()
+    }
+    if (entity.footLock) {
+      this.feet.apply(shotTime, time => {
+        ;(worldAt ?? this.worldAt)?.(time)
+        this.samplePose(entity, time, hasMarks, offsetOverride)
+      })
+    } else this.samplePose(entity, shotTime, hasMarks, offsetOverride)
+  }
+
+  private samplePose(entity: Entity, shotTime: number, hasMarks: boolean, offsetOverride?: number): void {
     const clip = selectModelClip(this.clips, entity.animationClip)
     if (!clip) return
     this.stage.position.set(0, 0, 0)
@@ -57,6 +79,7 @@ export class ModelAnimation {
   }
 
   rootMotion(entity: Entity): { clipName: string; rootSpeed: number } | undefined {
+    this.feet.restore()
     const clip = selectModelClip(this.clips, entity.animationClip)
     const speed = entity.animationSpeed ?? 1
     if (!clip || !this.motionRoot || !(clip.duration > 0.01) || speed <= 0) return undefined

@@ -10,7 +10,7 @@ export async function importModel(
   sourcePath: string,
   position: V3,
   animation: ModelAnimationSettings = {},
-  extras: { label?: string; rotationY?: number; acting?: string; propsInHand?: string; scale?: number; forwardAxis?: Entity['forwardAxis']; excludeFromExport?: boolean } = {}
+  extras: { label?: string; rotationY?: number; acting?: string; propsInHand?: string; scale?: number; forwardAxis?: Entity['forwardAxis']; excludeFromExport?: boolean; footLock?: boolean } = {}
 ): Promise<string> {
   const { projectFolder, sceneId, doc } = useStore.getState()
   if (!doc || !projectFolder || !sceneId) throw new Error('Open or save a project before importing models.')
@@ -39,6 +39,7 @@ export async function importModel(
     ...(extras.propsInHand ? { propsInHand: extras.propsInHand } : {}),
     ...(extras.forwardAxis ? { forwardAxis: extras.forwardAxis } : {}),
     ...(extras.excludeFromExport !== undefined ? { excludeFromExport: extras.excludeFromExport } : {}),
+    ...(extras.footLock !== undefined ? { footLock: extras.footLock } : {}),
     ...animation
   })
   if (extras.scale !== undefined) entity.transform.scale = extras.scale

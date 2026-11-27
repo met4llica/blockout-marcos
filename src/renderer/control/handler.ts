@@ -252,6 +252,7 @@ async function summary(): Promise<unknown> {
             z: e.transform.position.z,
             rotationDeg: toDeg(e.transform.rotationY),
             scale: e.transform.scale,
+            footLock: e.footLock ?? false,
             forwardAxis: e.forwardAxis ?? '-Z',
             label: e.label?.text,
             excludeFromExport: e.excludeFromExport === true,
@@ -456,6 +457,7 @@ async function execute(action: string, params: Params): Promise<unknown> {
       const label = str(params, 'label')
       const acting = textParam(params, 'acting')?.trim()
       const propsInHand = textParam(params, 'propsInHand')?.trim()
+      const footLock = boolParam(params, 'footLock')
       const excludeFromExport = boolParam(params, 'excludeFromExport')
       const entityId = s.addEntity(assetId, { x, y: 0, z })
       if (
@@ -465,7 +467,7 @@ async function execute(action: string, params: Params): Promise<unknown> {
         label ||
         acting !== undefined ||
         propsInHand !== undefined ||
-        excludeFromExport
+        excludeFromExport || footLock !== undefined
       ) {
         s.mutate('agent: place entity', (doc) => {
           for (const scene of doc.scenes) {
@@ -478,6 +480,7 @@ async function execute(action: string, params: Params): Promise<unknown> {
             if (label) e.label = { text: label, color: e.label?.color ?? nextSubjectLabelColor(scene) }
             if (acting) e.acting = acting
             if (propsInHand) e.propsInHand = propsInHand
+            if (footLock !== undefined) e.footLock = footLock
             if (excludeFromExport) e.excludeFromExport = true
           }
         })
@@ -495,13 +498,14 @@ async function execute(action: string, params: Params): Promise<unknown> {
       const forwardAxis = forwardAxisParam(params)
       const acting = textParam(params, 'acting')?.trim()
       const propsInHand = textParam(params, 'propsInHand')?.trim()
+      const footLock = boolParam(params, 'footLock')
       const excludeFromExport = boolParam(params, 'excludeFromExport')
       const entityId = await importModel(sourcePath, {
         x: numberParam(params, 'x') ?? 0,
         y: 0,
         z: numberParam(params, 'z') ?? 0
       }, modelAnimationParams(params), {
-        scale, forwardAxis, excludeFromExport,
+        scale, forwardAxis: forwardAxis ?? undefined, excludeFromExport, footLock,
         ...(label ? { label } : {}),
         ...(rotationDeg !== undefined ? { rotationY: toRad(rotationDeg) } : {}),
         ...(acting ? { acting } : {}),
@@ -539,6 +543,7 @@ async function execute(action: string, params: Params): Promise<unknown> {
       const forwardAxis = forwardAxisParam(params, true)
       const acting = params.acting === null ? null : textParam(params, 'acting')
       const propsInHand = params.propsInHand === null ? null : textParam(params, 'propsInHand')
+      const footLock = boolParam(params, 'footLock')
       const excludeFromExport = params.excludeFromExport === null ? false : boolParam(params, 'excludeFromExport')
       let found = false
       s.mutate('agent: move entity', (doc) => {
@@ -557,6 +562,7 @@ async function execute(action: string, params: Params): Promise<unknown> {
           else if (acting !== undefined) e.acting = acting.trim() || undefined
           if (propsInHand === null) delete e.propsInHand
           else if (propsInHand !== undefined) e.propsInHand = propsInHand.trim() || undefined
+          if (footLock !== undefined) e.footLock = footLock
           if (excludeFromExport === true) e.excludeFromExport = true
           else if (excludeFromExport === false) delete e.excludeFromExport
         }

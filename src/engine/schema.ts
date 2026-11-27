@@ -272,6 +272,10 @@ export function validateProject(doc: unknown): ValidationIssue[] {
           (typeof animationSpeed !== 'number' || !Number.isFinite(animationSpeed) || animationSpeed < 0)) {
           err(`${entityPath}.animationSpeed`, 'must be a finite nonnegative number')
         }
+        const { footLock } = entity as Record<string, unknown>
+        if (footLock !== undefined && typeof footLock !== 'boolean') {
+          err(`${entityPath}.footLock`, 'must be a boolean')
+        }
         const { acting, propsInHand, excludeFromExport, forwardAxis } = entity as Record<string, unknown>
         if (acting !== undefined && typeof acting !== 'string') {
           err(`${entityPath}.acting`, 'must be a string')

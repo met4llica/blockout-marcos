@@ -156,6 +156,7 @@ const TOOLS = [
         forwardAxis: { type: 'string', enum: ['-Z', '+Z'], description: 'Optional model forward axis ("-Z" default; "+Z" rotates 180° around Y).' },
         acting: { type: 'string', description: 'Optional short performance note, e.g. "confident pace, subtle smile".' },
         propsInHand: { type: 'string', description: 'Optional held prop note, e.g. "holding a fan of bills in right hand".' },
+        footLock: { type: 'boolean', description: 'Optional deterministic stance IK for imported skeletons (default false).' },
         excludeFromExport: { type: 'boolean', description: 'Optional: hide this entity from exported videos, stills, GLB and prompts (staging aid only).' }
       },
       required: ['assetId', 'x', 'z'],
@@ -177,6 +178,7 @@ const TOOLS = [
         forwardAxis: { type: 'string', enum: ['-Z', '+Z'], description: 'Optional authored forward axis ("-Z" default; "+Z" for Mixamo/Quaternius rigs facing +Z).' },
         acting: { type: 'string', description: 'Optional short performance note.' },
         propsInHand: { type: 'string', description: 'Optional held prop note.' },
+        footLock: { type: 'boolean', description: 'Optional deterministic stance IK for imported skeletons (default false).' },
         excludeFromExport: { type: 'boolean', description: 'Optional: hide this model from exported videos, stills, GLB and prompts (staging aid only).' },
         animationClip: { type: 'string', description: 'Clip name. Default is the first clip.' },
         animationOffset: { type: 'number', description: 'Start offset in clip seconds (default 0).' },
@@ -216,6 +218,7 @@ const TOOLS = [
         forwardAxis: { type: ['string', 'null'], enum: ['-Z', '+Z', null], description: 'Optional authored forward axis ("+Z" rotates mesh 180°; "-Z" or null resets).' },
         acting: { type: ['string', 'null'], description: 'Optional performance note; null clears.' },
         propsInHand: { type: ['string', 'null'], description: 'Optional held prop note; null clears.' },
+        footLock: { type: 'boolean', description: 'Optional deterministic stance IK for imported skeletons (default false).' },
         excludeFromExport: { type: ['boolean', 'null'], description: 'Optional: true hides from exports and prompts; false or null restores.' }
       },
       required: ['entityId'],
