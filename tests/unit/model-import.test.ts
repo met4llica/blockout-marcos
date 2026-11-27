@@ -27,6 +27,20 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('atomic model import', () => {
+  it.each([175, 0.0175])('normalizes FBX height %s to 1.75m atomically unless scale is explicit', async height => {
+    mock.measure.mockResolvedValue(height)
+    const id = await importModel('walk.fbx', { x: 0, y: 0, z: 0 })
+    const e = useStore.getState().scene()!.entities.find(e => e.id === id)!
+    expect(e.transform.scale * height).toBeCloseTo(1.75)
+    expect(e.params.autoNormalizedScale).toBe(e.transform.scale)
+    const explicit = await importModel('walk.fbx', { x: 0, y: 0, z: 0 }, {}, { scale: 1 })
+    expect(useStore.getState().scene()!.entities.find(e => e.id === explicit)!.transform.scale).toBe(1)
+  })
+  it.each([0.3, 1.75, 3, NaN, 0])('preserves normal or invalid FBX height %s', async height => {
+    mock.measure.mockResolvedValue(height)
+    await importModel('walk.fbx', { x: 0, y: 0, z: 0 })
+    expect(useStore.getState().scene()!.entities[0]!.transform.scale).toBe(1)
+  })
   it('publishes final options before root measurement and undoes the entire import once', async () => {
     const stage = new THREE.Group(), model = new THREE.Group(), bone = new THREE.Bone()
     bone.name = 'Root'

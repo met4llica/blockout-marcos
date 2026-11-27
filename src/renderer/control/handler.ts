@@ -511,7 +511,10 @@ async function execute(action: string, params: Params): Promise<unknown> {
         ...(acting ? { acting } : {}),
         ...(propsInHand ? { propsInHand } : {})
       })
-      return { entityId, animationClips: (await getSceneManager()?.modelClips(entityId)) ?? [] }
+      const imported = useStore.getState().scene()?.entities.find(e => e.id === entityId)
+      return { entityId, animationClips: (await getSceneManager()?.modelClips(entityId)) ?? [],
+        scale: imported?.transform.scale, measuredHeight: imported?.params.measuredHeight,
+        scaleNormalized: imported?.params.autoNormalizedScale !== undefined }
     }
 
     case 'set_model_animation': {

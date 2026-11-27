@@ -43,6 +43,10 @@ export async function importModel(
     ...animation
   })
   if (extras.scale !== undefined) entity.transform.scale = extras.scale
+  else if (/\.fbx$/i.test(sourcePath) && measuredHeight !== undefined && Number.isFinite(measuredHeight) && measuredHeight > 0 && (measuredHeight > 3 || measuredHeight < 0.3)) {
+    entity.transform.scale = 1.75 / measuredHeight
+    entity.params = { ...entity.params, autoNormalizedScale: entity.transform.scale }
+  }
   if (extras.rotationY !== undefined) entity.transform.rotationY = extras.rotationY
   if (measuredHeight !== undefined && Number.isFinite(measuredHeight) && measuredHeight > 0.05) {
     entity.params = { ...entity.params, measuredHeight }
