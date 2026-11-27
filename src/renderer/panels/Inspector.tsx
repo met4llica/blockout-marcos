@@ -20,6 +20,7 @@ import { CAMERA_MOVE_PRESETS } from '@engine/camera-moves'
 import { ACTION_PRESETS } from '@engine/action-presets'
 import { ShotEvaluator } from '@engine/evaluate'
 import { newId } from '@engine/ids'
+import { deleteEntitiesFromScene, deleteEntityFromScene } from '@engine/schema'
 import { getSceneManager } from '../export/scene-access'
 import type {
   ActorMark,
@@ -875,15 +876,7 @@ function EntityInspector({
             mutate('delete entity', (doc) => {
               const sc = findScene(doc, scene.id)
               if (!sc) return
-              sc.entities = sc.entities.filter((e) => e.id !== entityId)
-              for (const take2 of sc.blocking) {
-                take2.tracks = take2.tracks.filter((t) => t.entityId !== entityId)
-              }
-              // Unmount any camera parented to the deleted entity — its
-              // local-frame marks would otherwise re-base to world space.
-              for (const sh of sc.shots) {
-                if (sh.camera.mountEntityId === entityId) delete sh.camera.mountEntityId
-              }
+              deleteEntityFromScene(sc, entityId)
             })
             setSelection(null)
           }}
@@ -1232,37 +1225,10 @@ function MultiEntityInspector({
           className="btn danger"
           style={{ width: '100%' }}
           onClick={() => {
-            const idSet = new Set(entityIds)
             mutate('delete entities', (doc) => {
               const sc = findScene(doc, scene.id)
               if (!sc) return
-              sc.entities = sc.entities.filter((e) => !idSet.has(e.id))
-              // Clean blocking tracks for the removed entities.
-              for (const take of sc.blocking) {
-                take.tracks = take.tracks.filter((t) => !idSet.has(t.entityId))
-              }
-              // Widow any attachedTo pointers into the removed set.
-              for (const e of sc.entities) {
-                if (e.attachedTo && idSet.has(e.attachedTo)) {
-                  delete e.attachedTo
-                  delete e.attachedLocal
-                }
-              }
-              // Clear camera mounts across both shots and drafts.
-              const clearMounts = (shots: Shot[] | undefined): void => {
-                for (const sh of shots ?? []) {
-                  if (sh.camera.mountEntityId && idSet.has(sh.camera.mountEntityId)) {
-                    delete sh.camera.mountEntityId
-                  }
-                  for (const b of sh.cameraBank ?? []) {
-                    if (b.camera.mountEntityId && idSet.has(b.camera.mountEntityId)) {
-                      delete b.camera.mountEntityId
-                    }
-                  }
-                }
-              }
-              clearMounts(sc.shots)
-              clearMounts(sc.drafts)
+              deleteEntitiesFromScene(sc, entityIds)
             })
             setSelection(null)
           }}

@@ -148,3 +148,107 @@ describe('prompt generation', () => {
     legacy.settings = { defaultProfileId: 'seedance-2' }
     expect(parseProject(JSON.stringify(legacy)).doc?.settings.defaultProfileId).toBe('seedance-2')
   })
+
+describe('atomic entity deletion cleanup', () => {
+  it('cleans tracks, mark.attachTo, marriages (baking world pose), continuity cards, camera mounts/tracking in shots+drafts+cameraBank, and modelAnimationOffsets via delete_entity', async () => {
+    const { useStore } = await import('@renderer/store')
+    const { runControlAction } = await import('@renderer/control/handler')
+    const { generateMarcosPrompt } = await import('@engine/prompt-marcos')
+
+    const doc = createProject('AtomicDelete')
+    const scene = doc.scenes[0]!
+    const shot = scene.shots[0]!
+
+    const hero = createEntity('person.man', 'Hero', { x: 4, y: 0, z: -6 })
+    hero.label = { text: 'HERO', color: '#3b82f6' }
+    hero.transform.rotationY = Math.PI / 2
+
+    // Child married to hero at local offset (1, 0.8, 0), rotY 0.25 -> world pose should bake when hero is deleted
+    const sword = createEntity('prop.bottle', 'PropChild', { x: 0, y: 0, z: 0 })
+    sword.attachedTo = hero.id
+    sword.attachedLocal = { x: 1, y: 0.8, z: 0, rotY: 0.25 }
+
+    const rival = createEntity('person.woman', 'Rival', { x: -2, y: 0, z: -4 })
+    rival.label = { text: 'RIVAL', color: '#e5484d' }
+    scene.entities.push(hero, sword, rival)
+
+    const rivalBoardMark = createActorMark({ x: -2, y: 0, z: -4 }, 1, 'walk')
+    rivalBoardMark.attachTo = hero.id
+    scene.blocking[0]!.tracks.push(
+      { entityId: hero.id, marks: [createActorMark({ x: 4, y: 0, z: -6 }, 0, 'stand')] },
+      { entityId: rival.id, marks: [rivalBoardMark] }
+    )
+
+    scene.continuity = [
+      { id: 'card_hero_id', role: 'identity', entityId: hero.id, notes: '', images: ['assets/hero.png'] },
+      { id: 'card_loc', role: 'location', entityId: hero.id, notes: 'stone courtyard', images: ['assets/courtyard.png'] },
+      { id: 'card_rival_id', role: 'identity', entityId: rival.id, notes: '', images: ['assets/rival.png'] }
+    ]
+    shot.continuityIds = ['card_hero_id', 'card_loc', 'card_rival_id']
+    shot.camera.trackEntityId = hero.id
+    shot.camera.trackHeight = 1.65
+    shot.camera.mountEntityId = hero.id
+    shot.cameraBank = [{
+      name: 'B',
+      camera: {
+        ...structuredClone(shot.camera),
+        trackEntityId: hero.id,
+        trackHeight: 1.5,
+        mountEntityId: hero.id
+      }
+    }]
+    shot.modelAnimationOffsets = { [hero.id]: 0.75, [rival.id]: 0.25 }
+
+    const draft = structuredClone(shot)
+    draft.id = 'draft_1'
+    draft.draftOf = shot.id
+    draft.modelAnimationOffsets = { [hero.id]: 1.1 }
+    scene.drafts = [draft]
+
+    useStore.getState().loadFromJson('/proj', serializeProject(doc))
+
+    await runControlAction('delete_entity', { entityId: hero.id })
+
+    const updated = useStore.getState().scene()!
+    const updatedShot = updated.shots[0]!
+    const updatedDraft = updated.drafts![0]!
+    const updatedSword = updated.entities.find(e => e.id === sword.id)!
+
+    // 1) Deleted entity + its track gone; surviving mark's attachTo cleared
+    expect(updated.entities.map(e => e.id)).toEqual([sword.id, rival.id])
+    expect(updated.blocking[0]!.tracks.map(t => t.entityId)).toEqual([rival.id])
+    expect(updated.blocking[0]!.tracks[0]!.marks[0]!.attachTo).toBeUndefined()
+
+    // 2) Married child keeps baked world pose and loses attachedTo / attachedLocal
+    expect(updatedSword.attachedTo).toBeUndefined()
+    expect(updatedSword.attachedLocal).toBeUndefined()
+    expect(updatedSword.transform.position.x).toBeCloseTo(4, 6)
+    expect(updatedSword.transform.position.y).toBeCloseTo(0.8, 6)
+    expect(updatedSword.transform.position.z).toBeCloseTo(-7, 6)
+    expect(updatedSword.transform.rotationY).toBeCloseTo(Math.PI / 2 + 0.25, 6)
+
+    // 3) Continuity cards cleared of dangling entityId; orphaned identity card unassigned from shot/draft
+    expect(updated.continuity!.every(c => c.entityId !== hero.id)).toBe(true)
+    expect(updatedShot.continuityIds).toEqual(['card_loc', 'card_rival_id'])
+    expect(updatedDraft.continuityIds).toEqual(['card_loc', 'card_rival_id'])
+
+    // 4) Camera mount + trackEntityId/trackHeight + modelAnimationOffsets cleaned in shot, cameraBank and drafts
+    expect(updatedShot.camera.mountEntityId).toBeUndefined()
+    expect(updatedShot.camera.trackEntityId).toBeUndefined()
+    expect(updatedShot.camera.trackHeight).toBeUndefined()
+    expect(updatedShot.cameraBank![0]!.camera.mountEntityId).toBeUndefined()
+    expect(updatedShot.cameraBank![0]!.camera.trackEntityId).toBeUndefined()
+    expect(updatedShot.cameraBank![0]!.camera.trackHeight).toBeUndefined()
+    expect(updatedShot.modelAnimationOffsets).toEqual({ [rival.id]: 0.25 })
+    expect(updatedDraft.camera.mountEntityId).toBeUndefined()
+    expect(updatedDraft.camera.trackEntityId).toBeUndefined()
+    expect(updatedDraft.modelAnimationOffsets).toBeUndefined()
+
+    // 5) Resulting prompt.txt has zero [EDIT: choose the subject...] contamination and keeps RIVAL identity lock
+    const promptTxt = generateMarcosPrompt(updated, updatedShot)
+    expect(promptTxt).not.toContain('choose the subject for this continuity card')
+    expect(promptTxt).not.toContain('HERO')
+    expect(promptTxt).toContain("Keep RIVAL's face, hair and wardrobe identical")
+  })
+})
+

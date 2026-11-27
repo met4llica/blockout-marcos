@@ -147,6 +147,49 @@ function makeSetTint(root: THREE.Object3D): (color: string | null) => void {
   }
 }
 
+/**
+ * Clone materials once per loaded custom model (GLB/glTF/FBX) and return a
+ * deterministic `setTint` controller that blends toward `color` or restores
+ * exact authored base colors when `null`.
+ */
+export function createObjectTintController(root: THREE.Object3D): (color: string | null) => void {
+  const entries: { material: THREE.Material & { color: THREE.Color }; baseColor: THREE.Color }[] = []
+  const cloned = new Map<THREE.Material, THREE.Material>()
+  const cloneOnce = (material: THREE.Material): THREE.Material => {
+    let copy = cloned.get(material)
+    if (!copy) {
+      copy = material.clone()
+      cloned.set(material, copy)
+      const colored = copy as THREE.Material & { color?: unknown }
+      if (colored.color instanceof THREE.Color) {
+        entries.push({
+          material: copy as THREE.Material & { color: THREE.Color },
+          baseColor: colored.color.clone()
+        })
+      }
+    }
+    return copy
+  }
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh
+    if (!(mesh.isMesh ?? false) || !mesh.material) return
+    mesh.material = Array.isArray(mesh.material)
+      ? mesh.material.map(cloneOnce)
+      : cloneOnce(mesh.material)
+  })
+  const tintColor = new THREE.Color()
+  return (color: string | null) => {
+    if (color === null) {
+      for (const entry of entries) entry.material.color.copy(entry.baseColor)
+      return
+    }
+    tintColor.set(color)
+    for (const entry of entries) {
+      entry.material.color.copy(entry.baseColor).lerp(tintColor, 0.65)
+    }
+  }
+}
+
 function numParam(params: Record<string, number | string> | undefined, key: string, def: number): number {
   const v = params?.[key]
   return typeof v === 'number' ? v : def

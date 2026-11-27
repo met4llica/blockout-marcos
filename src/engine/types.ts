@@ -66,6 +66,8 @@ export type ShotSizeId = 'EWS' | 'WS' | 'FS' | 'MS' | 'MCU' | 'CU' | 'ECU'
 
 export type AspectId = '16:9' | '9:16' | '2.39:1' | '4:3' | '1:1'
 
+export type ForwardAxis = '-Z' | '+Z'
+
 export interface Label {
   text: string
   /** Hex color like '#e5484d'; tints the model and colors marks/labels. */
@@ -109,6 +111,8 @@ export interface Entity {
   attachedLocal?: { x: number; y: number; z: number; rotY: number }
   /** Hide this entity in every export pass (still visible in the editor). */
   excludeFromExport?: boolean
+  /** Authored local forward axis ('-Z' default; '+Z' rotates the mesh 180° around Y to match Blockout's -Z heading). */
+  forwardAxis?: ForwardAxis
 }
 
 /** Shared mark fields. A mark = a position an entity/camera hits at a time. */

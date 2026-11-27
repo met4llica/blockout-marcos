@@ -92,9 +92,9 @@ function selectedCards(scene: Scene, shot: Shot): ContinuityCard[] {
 }
 
 function cardTarget(scene: Scene, card: ContinuityCard): string | undefined {
-  const subject = card.entityId && scene.entities.find(e => e.id === card.entityId)
+  const subject = card.entityId ? scene.entities.find(e => e.id === card.entityId && !e.excludeFromExport) : undefined
   if (subject) return subjectLabel(scene, subject)
-  if (!card.entityId && card.role !== 'identity' && card.role !== 'wardrobe') return undefined
+  if (card.role !== 'identity' && card.role !== 'wardrobe') return undefined
   return '[EDIT: choose the subject for this continuity card]'
 }
 

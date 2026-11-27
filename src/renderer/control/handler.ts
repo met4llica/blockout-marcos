@@ -11,7 +11,7 @@ import { currentProjectJson, useStore } from '../store'
 import { ASSET_CATALOG, assetSpec } from '@engine/assets'
 import { SENSORS } from '@engine/camera'
 import { nextSubjectLabelColor } from '@engine/cinematography'
-import { createActorMark, createCameraMark, createProject, serializeProject } from '@engine/schema'
+import { createActorMark, createCameraMark, createProject, deleteEntityFromScene, serializeProject } from '@engine/schema'
 import { newId } from '@engine/ids'
 import { getProfile } from '@engine/profiles'
 import { renderStillPngForTest, screenshotDims, type ExportResolution } from '../export/exporter'
@@ -22,7 +22,7 @@ import { RIGS } from '@engine/rigs'
 import { defaultVfxDuration } from '@engine/vfx'
 import { getSceneManager } from '../export/scene-access'
 import { importModel, type ModelAnimationSettings } from '../model-import'
-import type { ActorMark, AspectId, CameraMark, ContinuityCard, ContinuityRole, GaitId, LightingPresetId, MarkBase, ReelLayer, RigId, Scene, SensorId, Shot, TimedReelText, VfxCue, VfxCueKind } from '@engine/types'
+import type { ActorMark, AspectId, CameraMark, ContinuityCard, ContinuityRole, ForwardAxis, GaitId, LightingPresetId, MarkBase, ReelLayer, RigId, Scene, SensorId, Shot, TimedReelText, VfxCue, VfxCueKind } from '@engine/types'
 import type { ChoreoKind, FormationId, RoutineSpec } from '@engine/choreography'
 import type { FramingKind } from '../bus'
 import { cancelExportJob, exportBusy, exportStatus, listExportJobs, startExportJob } from './export-jobs'
@@ -75,6 +75,29 @@ function textParam(params: Params, key: string): string | undefined {
   const value = str(params, key)
   if (value === undefined && params[key] !== undefined) throw new Error(`${key} must be a string.`)
   return value
+}
+
+function boolParam(params: Params, key: string): boolean | undefined {
+  const value = bool(params, key)
+  if (value === undefined && params[key] !== undefined) throw new Error(`${key} must be a boolean.`)
+  return value
+}
+
+function scaleParam(params: Params): number | undefined {
+  const value = numberParam(params, 'scale')
+  if (value !== undefined && value <= 0) throw new Error('scale must be greater than zero.')
+  return value
+}
+
+function forwardAxisParam(params: Params, allowNull = false): ForwardAxis | null | undefined {
+  if (allowNull && params.forwardAxis === null) return null
+  const raw = textParam(params, 'forwardAxis')
+  if (raw === undefined) return undefined
+  const normalized = raw.trim().toUpperCase()
+  if (normalized !== '-Z' && normalized !== '+Z') {
+    throw new Error('forwardAxis must be "-Z" or "+Z".')
+  }
+  return normalized
 }
 
 function modelAnimationParams(params: Params): ModelAnimationSettings {
@@ -228,7 +251,10 @@ async function summary(): Promise<unknown> {
             y: e.transform.position.y,
             z: e.transform.position.z,
             rotationDeg: toDeg(e.transform.rotationY),
+            scale: e.transform.scale,
+            forwardAxis: e.forwardAxis ?? '-Z',
             label: e.label?.text,
+            excludeFromExport: e.excludeFromExport === true,
             ...(e.acting ? { acting: e.acting } : {}),
             ...(e.propsInHand ? { propsInHand: e.propsInHand } : {}),
             ...(e.sourceFile && {
@@ -424,20 +450,35 @@ async function execute(action: string, params: Params): Promise<unknown> {
       }
       const x = flt(params, 'x') ?? 0
       const z = flt(params, 'z') ?? 0
-      const entityId = s.addEntity(assetId, { x, y: 0, z })
-      const rotationDeg = flt(params, 'rotationDeg')
+      const rotationDeg = numberParam(params, 'rotationDeg')
+      const scale = scaleParam(params)
+      const forwardAxis = forwardAxisParam(params)
       const label = str(params, 'label')
       const acting = textParam(params, 'acting')?.trim()
       const propsInHand = textParam(params, 'propsInHand')?.trim()
-      if (rotationDeg !== undefined || label || acting !== undefined || propsInHand !== undefined) {
+      const excludeFromExport = boolParam(params, 'excludeFromExport')
+      const entityId = s.addEntity(assetId, { x, y: 0, z })
+      if (
+        rotationDeg !== undefined ||
+        scale !== undefined ||
+        forwardAxis !== undefined ||
+        label ||
+        acting !== undefined ||
+        propsInHand !== undefined ||
+        excludeFromExport
+      ) {
         s.mutate('agent: place entity', (doc) => {
           for (const scene of doc.scenes) {
             const e = scene.entities.find((en) => en.id === entityId)
             if (!e) continue
             if (rotationDeg !== undefined) e.transform.rotationY = toRad(rotationDeg)
+            if (scale !== undefined) e.transform.scale = scale
+            if (forwardAxis === '+Z') e.forwardAxis = '+Z'
+            else if (forwardAxis === '-Z') delete e.forwardAxis
             if (label) e.label = { text: label, color: e.label?.color ?? nextSubjectLabelColor(scene) }
             if (acting) e.acting = acting
             if (propsInHand) e.propsInHand = propsInHand
+            if (excludeFromExport) e.excludeFromExport = true
           }
         })
       }
@@ -450,8 +491,11 @@ async function execute(action: string, params: Params): Promise<unknown> {
       if (!sourcePath) throw new Error('sourcePath is required.')
       const label = textParam(params, 'label')?.trim()
       const rotationDeg = numberParam(params, 'rotationDeg')
+      const scale = scaleParam(params)
+      const forwardAxis = forwardAxisParam(params)
       const acting = textParam(params, 'acting')?.trim()
       const propsInHand = textParam(params, 'propsInHand')?.trim()
+      const excludeFromExport = boolParam(params, 'excludeFromExport')
       const entityId = await importModel(sourcePath, {
         x: numberParam(params, 'x') ?? 0,
         y: 0,
@@ -462,6 +506,18 @@ async function execute(action: string, params: Params): Promise<unknown> {
         ...(acting ? { acting } : {}),
         ...(propsInHand ? { propsInHand } : {})
       })
+      if (excludeFromExport || scale !== undefined || forwardAxis !== undefined) {
+        useStore.getState().mutate('agent: import model options', (doc) => {
+          for (const scene of doc.scenes) {
+            const e = scene.entities.find((en) => en.id === entityId)
+            if (!e) continue
+            if (excludeFromExport) e.excludeFromExport = true
+            if (scale !== undefined) e.transform.scale = scale
+            if (forwardAxis === '+Z') e.forwardAxis = '+Z'
+            else if (forwardAxis === '-Z') delete e.forwardAxis
+          }
+        })
+      }
       return { entityId, animationClips: (await getSceneManager()?.modelClips(entityId)) ?? [] }
     }
 
@@ -486,26 +542,34 @@ async function execute(action: string, params: Params): Promise<unknown> {
     case 'move_entity': {
       requireDoc()
       const entityId = str(params, 'entityId') ?? ''
+      const x = numberParam(params, 'x')
+      const y = numberParam(params, 'y')
+      const z = numberParam(params, 'z')
+      const rotationDeg = numberParam(params, 'rotationDeg')
+      const scale = scaleParam(params)
+      const forwardAxis = forwardAxisParam(params, true)
+      const acting = params.acting === null ? null : textParam(params, 'acting')
+      const propsInHand = params.propsInHand === null ? null : textParam(params, 'propsInHand')
+      const excludeFromExport = params.excludeFromExport === null ? false : boolParam(params, 'excludeFromExport')
       let found = false
       s.mutate('agent: move entity', (doc) => {
         for (const scene of doc.scenes) {
           const e = scene.entities.find((en) => en.id === entityId)
           if (!e) continue
           found = true
-          const x = flt(params, 'x')
-          const y = flt(params, 'y')
-          const z = flt(params, 'z')
-          const rotationDeg = flt(params, 'rotationDeg')
-          const acting = params.acting === null ? null : textParam(params, 'acting')
-          const propsInHand = params.propsInHand === null ? null : textParam(params, 'propsInHand')
           if (x !== undefined) e.transform.position.x = x
           if (y !== undefined) e.transform.position.y = y
           if (z !== undefined) e.transform.position.z = z
           if (rotationDeg !== undefined) e.transform.rotationY = toRad(rotationDeg)
+          if (scale !== undefined) e.transform.scale = scale
+          if (forwardAxis === '+Z') e.forwardAxis = '+Z'
+          else if (forwardAxis === '-Z' || forwardAxis === null) delete e.forwardAxis
           if (acting === null) delete e.acting
           else if (acting !== undefined) e.acting = acting.trim() || undefined
           if (propsInHand === null) delete e.propsInHand
           else if (propsInHand !== undefined) e.propsInHand = propsInHand.trim() || undefined
+          if (excludeFromExport === true) e.excludeFromExport = true
+          else if (excludeFromExport === false) delete e.excludeFromExport
         }
       })
       if (!found) throw new Error(`No entity "${entityId}" — call get_state for ids.`)
@@ -518,19 +582,26 @@ async function execute(action: string, params: Params): Promise<unknown> {
       let found = false
       s.mutate('agent: delete entity', (doc) => {
         for (const scene of doc.scenes) {
-          if (!scene.entities.some((e) => e.id === entityId)) continue
-          found = true
-          scene.entities = scene.entities.filter((e) => e.id !== entityId)
-          for (const take of scene.blocking) {
-            take.tracks = take.tracks.filter((t) => t.entityId !== entityId)
-          }
-          for (const sh of scene.shots) {
-            if (sh.camera.mountEntityId === entityId) delete sh.camera.mountEntityId
-          }
+          if (deleteEntityFromScene(scene, entityId)) found = true
         }
       })
       if (!found) throw new Error(`No entity "${entityId}".`)
-      if (useStore.getState().selection?.kind === 'entity') s.setSelection(null)
+      const sel = useStore.getState().selection
+      if (
+        (sel?.kind === 'entity' && sel.entityId === entityId) ||
+        ((sel?.kind === 'mark' || sel?.kind === 'marks') && sel.entityId === entityId)
+      ) {
+        s.setSelection(null)
+      } else if (sel?.kind === 'entities' && sel.entityIds.includes(entityId)) {
+        const remaining = sel.entityIds.filter((id) => id !== entityId)
+        s.setSelection(
+          remaining.length === 0
+            ? null
+            : remaining.length === 1
+              ? { kind: 'entity', entityId: remaining[0]! }
+              : { kind: 'entities', entityIds: remaining }
+        )
+      }
       return { deleted: entityId }
     }
 
@@ -1258,6 +1329,10 @@ async function runAction(action: string, params: unknown): Promise<unknown> {
     if (project) projectOperation = false
     if (edit) pendingEdits--
   }
+}
+
+export async function runControlAction(action: string, params: unknown): Promise<unknown> {
+  return runAction(action, params)
 }
 
 /** Wire up control-invoke handling. Returns an unsubscribe for teardown. */

@@ -446,3 +446,156 @@ it('evaluates per-mark actor visibility and writes vanishes/appears instead of f
   expect(prompt).toContain('SHOORT appears in the frame')
   expect(prompt).not.toMatch(/SHOORT (?:walks|runs|moves)/)
 })
+
+it('excludes entities with excludeFromExport from prompt.txt, locationLight, preflight, exportGlb and exposes it in MCP', async () => {
+  const { promptSubjects, locationLight, cinematographyPreflightWarnings } = await import('@engine/cinematography')
+  const { generatePrompt } = await import('@engine/prompt')
+  const { prepareShotExports } = await import('@renderer/export/preflight')
+
+  const scene = createScene(1), shot = scene.shots[0]!
+  shot.duration = 4
+  shot.camera.rig = 'steadicam'
+  shot.camera.rigIntensity = 0.4
+
+  const hero = createEntity('person.man', 'Hero', { x: 0, y: 0, z: -4 })
+  hero.label = { text: 'MARCOS', color: '#3b82f6' }
+  const dummy = createEntity('person.woman', 'StagingDummy', { x: 0, y: 0, z: -1.8 })
+  dummy.label = { text: 'DUMMY_REF', color: '#e5484d' }
+  dummy.excludeFromExport = true
+  const hiddenEnv = createEntity('env.downtown', 'ExcludedSet', { x: 0, y: 0, z: 0 })
+  hiddenEnv.label = { text: 'EXCLUDED_CITY', color: '#46a758' }
+  hiddenEnv.excludeFromExport = true
+  scene.entities.push(hero, dummy, hiddenEnv)
+
+  // Give the excluded dummy an impossible walk speed and head-clipping distance: preflight must ignore it.
+  scene.blocking[0]!.tracks.push({
+    entityId: dummy.id,
+    marks: [
+      createActorMark({ x: 0, y: 0, z: -1.8 }, 0, 'walk'),
+      createActorMark({ x: 12, y: 0, z: -1.8 }, 0.3, 'walk')
+    ]
+  })
+  shot.camera.marks = [createCameraMark({ x: 0, y: 1.4, z: 0 }, 0, 0, -0.05, 35)]
+
+  expect(promptSubjects(scene, shot).map(e => e.id)).toEqual([hero.id])
+  expect(locationLight(scene)).not.toContain('EXCLUDED_CITY')
+
+  const promptTxt = generateMarcosPrompt(scene, shot)
+  const guideTxt = imageGuidePrompt(scene, shot)
+  const genericTxt = generatePrompt(scene, shot, getProfile('seedance-2'))
+
+  expect(promptTxt).toContain('MARCOS')
+  expect(promptTxt).not.toContain('DUMMY_REF')
+  expect(promptTxt).not.toContain('EXCLUDED_CITY')
+  expect(promptTxt).not.toContain('Silhouette color map')
+  expect(guideTxt).not.toContain('DUMMY_REF')
+  expect(guideTxt).not.toContain('EXCLUDED_CITY')
+  expect(genericTxt).not.toContain('DUMMY_REF')
+  expect(genericTxt).not.toContain('EXCLUDED_CITY')
+
+  expect(cinematographyPreflightWarnings(scene, shot).some(w => w.includes('DUMMY_REF'))).toBe(false)
+  const [prepared] = await prepareShotExports(scene, [shot], getProfile('seedance-2.5-marcos'), true, '/proj')
+  expect(prepared!.prompt).not.toContain('DUMMY_REF')
+  expect(prepared!.report.warnings.some(w => w.includes('DUMMY_REF'))).toBe(false)
+
+  // Verify exportGlb skips excluded entities, and MCP exposes excludeFromExport across add_entity, import_model, move_entity, get_state.
+  const { readFileSync } = await import('node:fs')
+  const { resolve } = await import('node:path')
+  const mcpSource = readFileSync(resolve(process.cwd(), 'mcp/blockout-mcp.mjs'), 'utf8')
+  expect(mcpSource.match(/excludeFromExport:/g)?.length).toBeGreaterThanOrEqual(3)
+
+  const { useStore } = await import('@renderer/store')
+  const { exportGlb } = await import('@renderer/export/gltf')
+  const { runControlAction } = await import('@renderer/control/handler')
+
+  const written = new Map<string, ArrayBuffer | string>()
+  const prevWindow = (globalThis as { window?: unknown }).window
+  ;(globalThis as { window?: unknown }).window = {
+    blockout: {
+      exportWriteFile: async (p: string, data: ArrayBuffer | string) => {
+        written.set(p, data)
+        return true
+      },
+      importAsset: async (_folder: string, src: string) => ({
+        name: src.split(/[\\/]/).pop()!.replace(/\.[^.]+$/, ''),
+        relativePath: 'assets/helper.glb'
+      })
+    }
+  }
+  try {
+    const doc = createProject('ExcludedTest')
+    doc.scenes[0] = scene
+    useStore.getState().loadFromJson('/proj', serializeProject(doc))
+
+    // GLTFExporter uses FileReader on Blob in Node if missing; polyfill minimally when absent.
+    const prevFileReader = (globalThis as { FileReader?: unknown }).FileReader
+    if (!prevFileReader) {
+      ;(globalThis as { FileReader?: unknown }).FileReader = class {
+        result: ArrayBuffer | null = null
+        onloadend: (() => void) | null = null
+        readAsArrayBuffer(blob: Blob): void {
+          void blob.arrayBuffer().then((buf) => {
+            this.result = buf
+            this.onloadend?.()
+          })
+        }
+      }
+    }
+    try {
+      const glbRes = await exportGlb('seedance-2.5-marcos')
+      expect(glbRes.ok).toBe(true)
+      const glbBuf = written.get(glbRes.packagePath!) as ArrayBuffer
+      const view = new DataView(glbBuf)
+      const jsonLen = view.getUint32(12, true)
+      const gltfJson = JSON.parse(new TextDecoder().decode(new Uint8Array(glbBuf, 20, jsonLen))) as {
+        nodes?: { name?: string }[]
+      }
+      const nodeNames = (gltfJson.nodes ?? []).map(n => n.name ?? '')
+      expect(nodeNames).toContain('MARCOS')
+      expect(nodeNames).not.toContain('DUMMY_REF')
+      expect(nodeNames).not.toContain('EXCLUDED_CITY')
+    } finally {
+      if (!prevFileReader) delete (globalThis as { FileReader?: unknown }).FileReader
+    }
+
+    // MCP: default add_entity keeps excludeFromExport false/omitted; explicit flag sets/toggles cleanly.
+    const addedDefault = (await runControlAction('add_entity', {
+      assetId: 'prop.bottle',
+      x: 1,
+      z: -2,
+      label: 'BOTTLE'
+    })) as { entityId: string }
+    const addedHidden = (await runControlAction('add_entity', {
+      assetId: 'person.man',
+      x: 2,
+      z: -2,
+      label: 'STANDIN',
+      excludeFromExport: true
+    })) as { entityId: string }
+    const importedHidden = (await runControlAction('import_model', {
+      sourcePath: '/tmp/helper.glb',
+      x: -2,
+      z: -3,
+      label: 'REF_RIG',
+      excludeFromExport: true
+    })) as { entityId: string }
+
+    type StateSummary = { scene: { entities: { id: string; excludeFromExport: boolean }[] } }
+    const state1 = (await runControlAction('get_state', {})) as StateSummary
+    expect(state1.scene.entities.find(e => e.id === addedDefault.entityId)?.excludeFromExport).toBe(false)
+    expect(useStore.getState().scene()?.entities.find(e => e.id === addedDefault.entityId)?.excludeFromExport).toBeUndefined()
+    expect(state1.scene.entities.find(e => e.id === addedHidden.entityId)?.excludeFromExport).toBe(true)
+    expect(state1.scene.entities.find(e => e.id === importedHidden.entityId)?.excludeFromExport).toBe(true)
+
+    await runControlAction('move_entity', { entityId: addedHidden.entityId, excludeFromExport: false })
+    await runControlAction('move_entity', { entityId: addedDefault.entityId, excludeFromExport: true })
+    const state2 = (await runControlAction('get_state', {})) as StateSummary
+    expect(state2.scene.entities.find(e => e.id === addedHidden.entityId)?.excludeFromExport).toBe(false)
+    expect(useStore.getState().scene()?.entities.find(e => e.id === addedHidden.entityId)?.excludeFromExport).toBeUndefined()
+    expect(state2.scene.entities.find(e => e.id === addedDefault.entityId)?.excludeFromExport).toBe(true)
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window
+    else (globalThis as { window?: unknown }).window = prevWindow
+  }
+})
+

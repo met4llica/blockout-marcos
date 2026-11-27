@@ -10,6 +10,7 @@ export function promptSubjects(scene: Scene, shot: Shot): Entity[] {
   const tracks = scene.blocking.find(b => b.id === shot.blockingTakeId)?.tracks ?? []
   const assigned = new Set(scene.continuity?.filter(c => shot.continuityIds?.includes(c.id)).map(c => c.entityId))
   return scene.entities.filter(e => {
+    if (e.excludeFromExport) return false
     const category = assetSpec(e.assetId).category
     const activeCustomClip = Boolean(e.sourceFile && (e.animationSpeed ?? 1) > 0)
     return category !== 'environment' && (
@@ -96,7 +97,7 @@ export function subjectSilhouetteMapLine(scene: Scene, shot: Shot): string | und
 
 export function subjectLabel(scene: Scene, entity: Entity): string {
   const label = entity.label?.text || entity.name
-  const peers = scene.entities.filter(e => (e.label?.text || e.name) === label)
+  const peers = scene.entities.filter(e => (!e.excludeFromExport || e.id === entity.id) && (e.label?.text || e.name) === label)
   return peers.length > 1 ? `${label} #${peers.indexOf(entity) + 1}` : label
 }
 
@@ -236,7 +237,7 @@ export function facingDescription(cam: ShotState['camera'], e: ShotState['entiti
   return 'seen from behind'
 }
 export function locationLight(scene: Scene, environment = scene.environment): string {
-  const locations = scene.entities.filter(e => assetSpec(e.assetId).category === 'environment').map(e=>e.label?.text||e.name)
+  const locations = scene.entities.filter(e => !e.excludeFromExport && assetSpec(e.assetId).category === 'environment').map(e=>e.label?.text||e.name)
   const lighting = environment.lighting
   const time = lighting==='interiorWarm'?'warm practical interior lighting':lighting==='interiorCool'?'cool interior lighting':lighting==='club'?'colored nightclub lighting':/golden/i.test(lighting)?'warm late-afternoon golden-hour light':/blue/i.test(lighting)?'cool twilight':/night/i.test(lighting)?'night lighting':'natural daylight'
   return `Location: ${locations.join(', ') || 'the set in the assigned location reference'}. Lighting: ${time}${environment.fog>0?', with atmospheric haze':''}.`
@@ -255,8 +256,10 @@ export function cinematographyPreflightWarnings(scene: Scene, shot: Shot): strin
   const warnings: string[] = []
   const evaluator = new ShotEvaluator(scene, shot)
   const timing = shotFrameTiming(shot)
+  const excludedIds = new Set(scene.entities.filter(e => e.excludeFromExport).map(e => e.id))
 
   for (const w of evaluator.warnings()) {
+    if (excludedIds.has(w.entityId)) continue
     warnings.push(
       `Speed (${w.entityName}): ${w.verdict.kind} at ${w.verdict.impliedSpeed.toFixed(1)} m/s for gait "${w.gait}" — ${w.verdict.suggestion}`
     )
