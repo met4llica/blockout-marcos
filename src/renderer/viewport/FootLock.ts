@@ -1,5 +1,21 @@
 import * as THREE from 'three'
+import { isValidMeasuredHeight } from '@engine/assets'
 import { animationFootContact, footReleaseWeight, isSpinningInPlace, solveTwoBoneIK } from '@engine/foot-lock'
+
+export interface ModelInspection {
+  height?: number
+  humanoid: boolean
+}
+
+/** Measure raw model bounds height and detect whether a bilateral humanoid leg rig is present. */
+export function inspectLoadedModel(model: THREE.Object3D): ModelInspection {
+  model.updateMatrixWorld(true)
+  const bounds = new THREE.Box3().setFromObject(model)
+  const raw = Number((bounds.max.y - bounds.min.y).toFixed(4))
+  const height = isValidMeasuredHeight(raw) ? raw : undefined
+  const humanoid = new FootLock(model).available
+  return { height, humanoid }
+}
 
 type Leg = { hip: THREE.Bone; knee: THREE.Bone; foot: THREE.Bone }
 type ContactSnapshot = { planted: boolean; released: number; target: THREE.Vector3 }

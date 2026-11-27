@@ -282,10 +282,15 @@ export function assetSpec(assetId: string): AssetSpec {
   }
 }
 
+/** Shared predicate for valid measured model heights (in metres) across import, viewport and framing. */
+export function isValidMeasuredHeight(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+}
+
 /** World-space height of an entity (measured or catalog height × entity scale × height param). */
 export function entityHeight(assetId: string, scale: number, params?: Record<string, number | string>): number {
   const spec = assetSpec(assetId)
-  const baseHeight = typeof params?.measuredHeight === 'number' && params.measuredHeight > 0.05
+  const baseHeight = isValidMeasuredHeight(params?.measuredHeight)
     ? params.measuredHeight
     : spec.height
   const heightParam = typeof params?.height === 'number' ? params.height : 1

@@ -21,7 +21,7 @@ import { CONTINUITY_ROLES, emptyReel } from '@engine/reel'
 import { RIGS } from '@engine/rigs'
 import { defaultVfxDuration } from '@engine/vfx'
 import { getSceneManager } from '../export/scene-access'
-import { importModel, type ModelAnimationSettings } from '../model-import'
+import { getModelImportReport, importModel, type ModelAnimationSettings } from '../model-import'
 import type { ActorMark, AspectId, CameraMark, ContinuityCard, ContinuityRole, ForwardAxis, GaitId, LightingPresetId, MarkBase, ReelLayer, RigId, Scene, SensorId, Shot, TimedReelText, VfxCue, VfxCueKind } from '@engine/types'
 import type { ChoreoKind, FormationId, RoutineSpec } from '@engine/choreography'
 import type { FramingKind } from '../bus'
@@ -512,9 +512,16 @@ async function execute(action: string, params: Params): Promise<unknown> {
         ...(propsInHand ? { propsInHand } : {})
       })
       const imported = useStore.getState().scene()?.entities.find(e => e.id === entityId)
-      return { entityId, animationClips: (await getSceneManager()?.modelClips(entityId)) ?? [],
-        scale: imported?.transform.scale, measuredHeight: imported?.params?.measuredHeight,
-        scaleNormalized: imported?.params?.autoNormalizedScale !== undefined }
+      const report = getModelImportReport(entityId)
+      return {
+        entityId,
+        animationClips: (await getSceneManager()?.modelClips(entityId)) ?? [],
+        scale: imported?.transform.scale,
+        measuredHeight: imported?.params?.measuredHeight,
+        scaleNormalized: imported?.params?.autoNormalizedScale !== undefined,
+        humanoidSkeleton: report?.humanoidSkeleton ?? false,
+        ...(report?.normalizationNote ? { normalizationNote: report.normalizationNote } : {})
+      }
     }
 
     case 'set_model_animation': {

@@ -15,6 +15,7 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js'
 import { ModelAnimation } from './ModelAnimation'
+import { inspectLoadedModel, type ModelInspection } from './FootLock'
 import { Sky } from 'three/examples/jsm/objects/Sky.js'
 import { ViewHelper } from 'three/examples/jsm/helpers/ViewHelper.js'
 import { DropInViewer, SceneFormat } from '@mkkellogg/gaussian-splats-3d'
@@ -27,7 +28,7 @@ import {
   ASPECT_RATIOS,
   verticalFov
 } from '@engine/camera'
-import { entityHeight } from '@engine/assets'
+import { entityHeight, isValidMeasuredHeight } from '@engine/assets'
 import { exportEntityTint } from '@engine/cinematography'
 import { effectiveModelAnimationOffset, modelRootMotionUsesBlocking } from '@engine/model-animation'
 import { headingOf } from '@engine/path'
@@ -630,17 +631,19 @@ export class SceneManager {
     return info
   }
 
-  /** Measure before inserting into the document, so import is one undoable edit. */
-  async measureModelFile(folder: string, rel: string): Promise<number | undefined> {
+  /** Inspect bounds height and humanoid leg skeleton before inserting into the document. */
+  async inspectModelFile(folder: string, rel: string): Promise<ModelInspection> {
     const { model } = await this.readCustomModel(folder, rel)
     try {
-      model.updateMatrixWorld(true)
-      const bounds = new THREE.Box3().setFromObject(model)
-      const height = Number((bounds.max.y - bounds.min.y).toFixed(4))
-      return Number.isFinite(height) && height > 0 ? height : undefined
+      return inspectLoadedModel(model)
     } finally {
       this.disposeEntityObject(model)
     }
+  }
+
+  /** Measure before inserting into the document, so import is one undoable edit. */
+  async measureModelFile(folder: string, rel: string): Promise<number | undefined> {
+    return (await this.inspectModelFile(folder, rel)).height
   }
 
   private async readCustomModel(folder: string, rel: string): Promise<{ model: THREE.Object3D; clips: THREE.AnimationClip[] }> {
@@ -699,7 +702,7 @@ export class SceneManager {
       model.updateMatrixWorld(true)
       const bounds = new THREE.Box3().setFromObject(model)
       const measured = Number((bounds.max.y - bounds.min.y).toFixed(4))
-      if (Number.isFinite(measured) && measured > 0.05) {
+      if (isValidMeasuredHeight(measured)) {
         visual.measuredHeight = measured
       }
       visual.orient.add(stage)
@@ -762,8 +765,10 @@ export class SceneManager {
     const label = visual.entity.label
     if (label && label.text) {
       const sprite = labelSprite(label.text, label.color)
-      const h = entityHeight(visual.entity.assetId, 1, visual.entity.params)
-      sprite.position.y = h + 0.35
+      const s = Math.max(visual.entity.transform.scale, 1e-6)
+      const h = entityHeight(visual.entity.assetId, s, visual.entity.params)
+      sprite.position.y = (h + 0.35) / s
+      sprite.scale.divideScalar(s)
       visual.root.add(sprite)
       visual.label = sprite
     }

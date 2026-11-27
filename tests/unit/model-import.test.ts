@@ -1,12 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
+import { entityHeight } from '../../src/engine/assets'
+import { runControlAction } from '../../src/renderer/control/handler'
+import { inspectLoadedModel } from '../../src/renderer/viewport/FootLock'
 import { ModelAnimation } from '../../src/renderer/viewport/ModelAnimation'
 import { importModel } from '../../src/renderer/model-import'
 import { useStore } from '../../src/renderer/store'
 
-const mock = vi.hoisted(() => ({ measure: vi.fn(), copy: vi.fn() }))
+const mock = vi.hoisted(() => ({
+  measure: vi.fn(),
+  inspect: vi.fn(),
+  clips: vi.fn(),
+  copy: vi.fn()
+}))
 vi.mock('../../src/renderer/export/scene-access', () => ({
-  getSceneManager: () => ({ measuredModelHeight: mock.measure, measureModelFile: mock.measure })
+  getSceneManager: () => ({
+    measuredModelHeight: mock.measure,
+    measureModelFile: mock.measure,
+    inspectModelFile: mock.inspect,
+    modelClips: mock.clips
+  })
 }))
 
 function deferred<T>() {
@@ -19,6 +32,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   mock.copy.mockResolvedValue({ name: 'audit', relativePath: 'assets/audit.glb' })
   mock.measure.mockResolvedValue(2.5)
+  mock.inspect.mockImplementation(async () => ({ height: await mock.measure(), humanoid: true }))
+  mock.clips.mockResolvedValue([])
   vi.stubGlobal('window', { blockout: { importAsset: mock.copy } })
   useStore.getState().newProject('memory-only', 'Import audit')
   useStore.getState().setExportProgress({ running: false })
@@ -146,5 +161,59 @@ describe('atomic model import', () => {
     expect(useStore.getState().undoStack).toHaveLength(2)
     useStore.getState().undo()
     expect(useStore.getState().scene()!.entities.map(e => e.id)).toEqual([first])
+  })
+
+  it.each([6, 0.15, 140])('does not normalize non-human FBX height %s and reports it in import_model', async height => {
+    mock.measure.mockResolvedValue(height)
+    mock.inspect.mockResolvedValue({ height, humanoid: false })
+    const res = await runControlAction('import_model', { sourcePath: 'house.fbx', x: 0, z: 0 }) as {
+      entityId: string
+      scale?: number
+      measuredHeight?: number
+      scaleNormalized?: boolean
+      humanoidSkeleton?: boolean
+      normalizationNote?: string
+    }
+    const entity = useStore.getState().scene()!.entities.find(e => e.id === res.entityId)!
+    expect(entity.transform.scale).toBe(1)
+    expect(entity.params?.autoNormalizedScale).toBeUndefined()
+    expect(res.scale).toBe(1)
+    expect(res.scaleNormalized).toBe(false)
+    expect(res.humanoidSkeleton).toBe(false)
+    expect(res.normalizationNote).toMatch(/humanoid/i)
+  })
+
+  it('reports humanoidSkeleton true when a humanoid FBX is auto-normalized in import_model', async () => {
+    mock.measure.mockResolvedValue(175)
+    mock.inspect.mockResolvedValue({ height: 175, humanoid: true })
+    const res = await runControlAction('import_model', { sourcePath: 'walk.fbx', x: 0, z: 0 }) as {
+      scale?: number
+      scaleNormalized?: boolean
+      humanoidSkeleton?: boolean
+    }
+    expect(res.scale).toBeCloseTo(0.01)
+    expect(res.scaleNormalized).toBe(true)
+    expect(res.humanoidSkeleton).toBe(true)
+  })
+
+  it('uses the same > 0 measuredHeight threshold in entityHeight for tiny normalized FBX models', () => {
+    expect(entityHeight('custom.tiny', 100, { measuredHeight: 0.0175 })).toBeCloseTo(1.75, 6)
+    expect(entityHeight('custom.zero', 1, { measuredHeight: 0 })).toBeCloseTo(1.7, 6)
+    expect(entityHeight('custom.nan', 1, { measuredHeight: Number.NaN })).toBeCloseTo(1.7, 6)
+  })
+
+  it('inspectLoadedModel detects humanoid leg skeletons vs non-human static meshes and tiny heights', () => {
+    const house = new THREE.Group()
+    house.add(new THREE.Mesh(new THREE.BoxGeometry(4, 6, 4), new THREE.MeshBasicMaterial()))
+    expect(inspectLoadedModel(house)).toEqual({ height: 6, humanoid: false })
+
+    const tinyHumanoid = new THREE.Group()
+    tinyHumanoid.add(new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.0175, 0.01), new THREE.MeshBasicMaterial()))
+    for (const side of ['Left', 'Right']) {
+      const hip = new THREE.Bone(), knee = new THREE.Bone(), foot = new THREE.Bone()
+      hip.name = `${side}UpLeg`; knee.name = `${side}Leg`; foot.name = `${side}Foot`
+      hip.add(knee); knee.add(foot); tinyHumanoid.add(hip)
+    }
+    expect(inspectLoadedModel(tinyHumanoid)).toEqual({ height: 0.0175, humanoid: true })
   })
 })
