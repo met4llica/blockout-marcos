@@ -285,6 +285,68 @@ describe('foot lock', () => {
     locked.animation.dispose(); raw.animation.dispose()
   })
 
+  it('does not pin feet when the animated skeleton (Hips) spins in place with a stationary entity root', () => {
+    const q0 = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0)
+    const q90 = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2)
+    const q180 = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI)
+    const spinTracks = [
+      new THREE.VectorKeyframeTrack('Hips.position', [0, 1], [0, 1.0, 0, 0, 1.0, 0]),
+      new THREE.QuaternionKeyframeTrack('Hips.quaternion', [0, 0.5, 1.0], [
+        ...q0.toArray(),
+        ...q90.toArray(),
+        ...q180.toArray()
+      ])
+    ]
+    const locked = bipedRig(spinTracks, 1.0)
+    const raw = bipedRig(spinTracks, 1.0)
+    const eLocked = entity()
+    const eRaw = { ...entity(), footLock: false }
+
+    locked.animation.seek(eLocked, 0.5, false)
+    raw.animation.seek(eRaw, 0.5, false)
+
+    const leftErr = locked.left.foot
+      .getWorldPosition(new THREE.Vector3())
+      .distanceTo(raw.left.foot.getWorldPosition(new THREE.Vector3()))
+    const rightErr = locked.right.foot
+      .getWorldPosition(new THREE.Vector3())
+      .distanceTo(raw.right.foot.getWorldPosition(new THREE.Vector3()))
+    expect(leftErr).toBeLessThan(0.02)
+    expect(rightErr).toBeLessThan(0.02)
+
+    // Unordered seeks stay deterministic and match a fresh rig.
+    for (const t of [0.25, 0.75, 0.5, 0, 0.5]) {
+      const fresh = bipedRig(spinTracks, 1.0)
+      fresh.animation.seek(eLocked, t, false)
+      locked.animation.seek(eLocked, t, false)
+      expect(locked.left.foot.getWorldPosition(new THREE.Vector3()).toArray()).toEqual(
+        fresh.left.foot.getWorldPosition(new THREE.Vector3()).toArray()
+      )
+      fresh.animation.dispose()
+    }
+    locked.animation.dispose(); raw.animation.dispose()
+
+    // Forward root-motion walk in Hips (stationary entity root, pelvis yaw sway while translating) still pins,
+    // both with hasMarks=false and with hasMarks=true (where stage cancels horizontal root motion during ease-in).
+    const qSway = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.12)
+    const walkRootTracks = [
+      new THREE.VectorKeyframeTrack('Hips.position', [0, 1], [0, 1.0, 0, 0, 1.0, -0.6]),
+      new THREE.QuaternionKeyframeTrack('Hips.quaternion', [0, 0.5, 1.0], [
+        ...q0.toArray(),
+        ...qSway.toArray(),
+        ...q0.toArray()
+      ])
+    ]
+    for (const hasMarks of [false, true]) {
+      const rmWalk = bipedRig(walkRootTracks, 1.0)
+      rmWalk.animation.seek(eLocked, 0, hasMarks)
+      const rmAnchor = rmWalk.left.foot.getWorldPosition(new THREE.Vector3())
+      rmWalk.animation.seek(eLocked, 0.12, hasMarks)
+      expect(rmWalk.left.foot.getWorldPosition(new THREE.Vector3()).distanceTo(rmAnchor)).toBeLessThan(1e-5)
+      rmWalk.animation.dispose()
+    }
+  })
+
   it('does not pin feet when an entity is mounted via attachedTo or boarding attachTo', () => {
     const idleTracks = [
       new THREE.VectorKeyframeTrack('Hips.position', [0, 2], [0, 1.0, 0, 0, 1.0, 0])
