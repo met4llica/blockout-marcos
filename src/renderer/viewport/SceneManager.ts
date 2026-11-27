@@ -616,6 +616,10 @@ export class SceneManager {
     return this.visuals.get(entityId)?.measuredHeight
   }
 
+  modelFootLockAvailable(entityId: string): boolean {
+    return this.visuals.get(entityId)?.animation?.footLockAvailable ?? false
+  }
+
   modelRootMotion(entityId: string): { clipName: string; rootSpeed: number } | undefined {
     const visual = this.visuals.get(entityId)
     if (!visual?.animation) return undefined

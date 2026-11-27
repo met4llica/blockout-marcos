@@ -36,6 +36,37 @@ const findEntityRoot = (obj: THREE.Object3D): THREE.Object3D => {
 const cloneContacts = (list: readonly ContactSnapshot[]): ContactSnapshot[] =>
   list.map(c => ({ planted: c.planted, released: c.released, target: c.target.clone() }))
 
+const AUX_TOKEN = /(?:^|[\s_.:-])(?:ik|fk|end|nub|tip|null|collider|holder|target|pole|helper|socket|ctrl|control)(?:$|[\s_.:-]|\d)/i
+const AUX_CAMEL = /(?<=[a-z0-9])(?:IK|FK|End|Nub|Collider|Holder|Target|Pole|Ctrl)(?:$|[\s_.:-]|\d|[A-Z])/
+const TWIST_BONE = /(?:^|[\s_.:-])(?:twist|roll|corrective)(?:$|[\s_.:-]|\d)|twist|roll/i
+const FOOT_CI = /foot|ankle|tobillo|(?:^|[\s_.:-])pie(?:$|[\s_.:-]|\d)/i
+const FOOT_CAMEL = /(?:^|[\s_.:-])Pie(?=[A-Z])/
+const TOE_KEYWORD = /toe|dedo/i
+const LEFT_CI = /left|(?:^|[\s_.:-])izq(?:uierd[ao])?(?:$|[\s_.:-]|\d)|(?:^|[\s_.:-])l(?:$|[\s_.:-]|\d)|(?:^|[:|/])l(?=(?:foot|ankle|pie|tobillo))|(?:foot|ankle|pie|tobillo)l(?:$|[\s_.:-]|\d)/i
+const LEFT_CAMEL = /(?<=[a-z0-9])Izq(?:uierd[ao])?(?:$|[\s_.:-]|\d)/
+const RIGHT_CI = /right|(?:^|[\s_.:-])der(?:ech[ao])?(?:$|[\s_.:-]|\d)|(?:^|[\s_.:-])r(?:$|[\s_.:-]|\d)|(?:^|[:|/])r(?=(?:foot|ankle|pie|tobillo))|(?:foot|ankle|pie|tobillo)r(?:$|[\s_.:-]|\d)/i
+const RIGHT_CAMEL = /(?<=[a-z0-9])Der(?:ech[ao])?(?:$|[\s_.:-]|\d)/
+
+const isSkippedBone = (name: string): boolean =>
+  AUX_TOKEN.test(name) || AUX_CAMEL.test(name) || TWIST_BONE.test(name)
+
+const isFootBone = (name: string): boolean =>
+  FOOT_CI.test(name) || FOOT_CAMEL.test(name)
+
+const boneSide = (name: string): 'left' | 'right' | null => {
+  const isLeft = LEFT_CI.test(name) || LEFT_CAMEL.test(name)
+  const isRight = RIGHT_CI.test(name) || RIGHT_CAMEL.test(name)
+  if (isLeft && !isRight) return 'left'
+  if (isRight && !isLeft) return 'right'
+  return null
+}
+
+const nextStructuralParent = (bone: THREE.Bone | null): THREE.Bone | null => {
+  let cur = bone?.parent ?? null
+  while (cur instanceof THREE.Bone && isSkippedBone(cur.name)) cur = cur.parent
+  return cur instanceof THREE.Bone ? cur : null
+}
+
 /** Samples absolute times so scrubbing, warm-up renders and exports share the same contacts. */
 export class FootLock {
   private readonly legs: Leg[] = []
@@ -48,13 +79,24 @@ export class FootLock {
   constructor(private readonly model: THREE.Object3D) {
     const bones: THREE.Bone[] = []
     model.traverse(node => { if (node instanceof THREE.Bone) bones.push(node) })
-    for (const side of [/left|izq|(?:^|[_.-])l(?:$|[_.-])|(?:foot|ankle|toe)l$/i, /right|der|(?:^|[_.-])r(?:$|[_.-])|(?:foot|ankle|toe)r$/i]) {
-      const candidates = bones.filter(b => /foot|ankle|toe/i.test(b.name) && side.test(b.name))
-      let foot = candidates.find(b => /foot|ankle/i.test(b.name)) ?? candidates[0]
-      // Toe markers belong to the ankle chain, not a thigh-to-toe chain.
-      if (foot && /toe/i.test(foot.name) && foot.parent instanceof THREE.Bone && /foot|ankle/i.test(foot.parent.name)) foot = foot.parent
-      const knee = foot?.parent, hip = knee?.parent
-      if (foot && knee instanceof THREE.Bone && hip instanceof THREE.Bone) this.legs.push({ hip, knee, foot })
+    const usedFeet = new Set<THREE.Bone>()
+    for (const side of ['left', 'right'] as const) {
+      const candidates = bones.filter(b =>
+        !usedFeet.has(b) &&
+        !isSkippedBone(b.name) &&
+        !TOE_KEYWORD.test(b.name) &&
+        isFootBone(b.name) &&
+        boneSide(b.name) === side
+      )
+      for (const foot of candidates) {
+        const knee = nextStructuralParent(foot)
+        const hip = nextStructuralParent(knee)
+        if (knee && hip) {
+          usedFeet.add(foot)
+          this.legs.push({ hip, knee, foot })
+          break
+        }
+      }
     }
   }
 

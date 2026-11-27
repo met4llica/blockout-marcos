@@ -77,7 +77,8 @@ export async function prepareShotExports(
       for (const track of take.tracks) {
         if (track.marks.length === 0) continue
         const entity = scene.entities.find(e => e.id === track.entityId)
-        if (!entity?.sourceFile || entity.excludeFromExport || entity.footLock) continue
+        if (!entity?.sourceFile || entity.excludeFromExport) continue
+        if (entity.footLock && manager.modelFootLockAvailable?.(entity.id)) continue
         const rootInfo = manager.modelRootMotion(entity.id)
         if (!rootInfo) continue
         const sorted = [...track.marks].sort((a, b) => a.time - b.time)

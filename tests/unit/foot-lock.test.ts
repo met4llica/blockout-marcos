@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { ShotEvaluator } from '../../src/engine/evaluate'
 import { animationFootContact, footContact, footReleaseWeight, solveTwoBoneIK } from '../../src/engine/foot-lock'
+import { getProfile } from '../../src/engine/profiles'
 import { createActorMark, createEntity, createProject, parseProject, serializeProject, validateProject } from '../../src/engine/schema'
+import { prepareShotExports } from '../../src/renderer/export/preflight'
+import { registerSceneManager } from '../../src/renderer/export/scene-access'
 import { ModelAnimation } from '../../src/renderer/viewport/ModelAnimation'
 import { SceneManager } from '../../src/renderer/viewport/SceneManager'
 
@@ -456,5 +459,140 @@ describe('foot lock', () => {
     expect(kneeW.x).toBeLessThan(midX - 0.05)
     expect(Math.abs(kneeW.z - midZ)).toBeLessThan(0.05)
     anim.dispose()
+  })
+
+  it.each([
+    ['Biped', ['Bip01 L Thigh', 'Bip01 L Calf', 'Bip01 L Foot'], ['Bip01 R Thigh', 'Bip01 R Calf', 'Bip01 R Foot']],
+    ['Prefix', ['LUpLeg', 'LLeg', 'LFoot'], ['RUpLeg', 'RLeg', 'RFoot']],
+    ['Suffix', ['UpLegL', 'LegL', 'FootL'], ['UpLegR', 'LegR', 'FootR']],
+    ['IndexedSuffix', ['UpLegL_01', 'LegL_01', 'FootL_01'], ['UpLegR_01', 'LegR_01', 'FootR_01']],
+    ['Spanish', ['Muslo_Izq', 'Pierna_Izq', 'Pie_Izq'], ['Muslo_Der', 'Pierna_Der', 'Pie_Der']]
+  ])('detects non-Mixamo bilateral leg rigs (%s) and pins grounded feet', (_label, leftNames, rightNames) => {
+    const root = new THREE.Group(), stage = new THREE.Group(), model = new THREE.Group()
+    const hips = new THREE.Bone(); hips.name = 'Hips'; hips.position.set(0, 1.0, 0)
+    const build = (names: string[], x: number) => {
+      const hip = new THREE.Bone(), knee = new THREE.Bone(), foot = new THREE.Bone()
+      hip.name = names[0]!; knee.name = names[1]!; foot.name = names[2]!
+      hip.position.set(x, 0, 0); knee.position.set(0, -0.5, -0.05); foot.position.set(0, -0.5, 0.05)
+      hip.add(knee); knee.add(foot); hips.add(hip)
+      return { hip, knee, foot }
+    }
+    const left = build(leftNames, -0.15)
+    build(rightNames, 0.15)
+    model.add(hips); stage.add(model); root.add(stage)
+    const clip = new THREE.AnimationClip('Walk', 2, [new THREE.VectorKeyframeTrack('Hips.position', [0, 2], [0, 1.0, 0, 0, 1.0, 0])])
+    const anim = new ModelAnimation(stage, model, [clip], time => { root.position.x = time * 0.2 })
+    expect(anim.footLockAvailable).toBe(true)
+    const e = entity()
+    anim.seek(e, 0, false)
+    const anchor = left.foot.getWorldPosition(new THREE.Vector3())
+    anim.seek(e, 0.3, false)
+    expect(left.foot.getWorldPosition(new THREE.Vector3()).distanceTo(anchor)).toBeLessThan(1e-6)
+    anim.dispose()
+  })
+
+  it('skips twist, IK, _End, and Collider/Holder bones when resolving leg chains', () => {
+    // 1. Twist bones between thigh/calf and calf/foot (Unreal/Rigify pattern)
+    const root = new THREE.Group(), stage = new THREE.Group(), model = new THREE.Group()
+    const pelvis = new THREE.Bone(); pelvis.name = 'pelvis'; pelvis.position.set(0, 1.0, 0)
+    const makeTwistLeg = (s: 'l' | 'r', x: number) => {
+      const thigh = new THREE.Bone(), thighTwist = new THREE.Bone()
+      const calf = new THREE.Bone(), calfTwist = new THREE.Bone(), foot = new THREE.Bone()
+      thigh.name = `thigh_${s}`; thighTwist.name = `thigh_twist_01_${s}`
+      calf.name = `calf_${s}`; calfTwist.name = `calf_twist_01_${s}`; foot.name = `foot_${s}`
+      thigh.position.set(x, 0, 0)
+      thighTwist.position.set(0, -0.25, -0.025)
+      calf.position.set(0, -0.25, -0.025)
+      calfTwist.position.set(0, -0.25, 0.025)
+      foot.position.set(0, -0.25, 0.025)
+      thigh.add(thighTwist); thighTwist.add(calf); calf.add(calfTwist); calfTwist.add(foot); pelvis.add(thigh)
+      return { thigh, thighTwist, calf, calfTwist, foot }
+    }
+    const left = makeTwistLeg('l', -0.15)
+    makeTwistLeg('r', 0.15)
+    model.add(pelvis); stage.add(model); root.add(stage)
+    const clip = new THREE.AnimationClip('TwistWalk', 2, [new THREE.VectorKeyframeTrack('pelvis.position', [0, 2], [0, 1.0, 0, 0, 1.0, 0])])
+    const anim = new ModelAnimation(stage, model, [clip], time => { root.position.x = time * 0.2 })
+    expect(anim.footLockAvailable).toBe(true)
+    const e = entity()
+    anim.seek(e, 0, false)
+    const anchor = left.foot.getWorldPosition(new THREE.Vector3())
+    anim.seek(e, 0.4, false)
+    expect(left.foot.getWorldPosition(new THREE.Vector3()).distanceTo(anchor)).toBeLessThan(1e-6)
+    // Twist bones must stay unrotated (identity), while thigh and calf solve the IK.
+    expect(left.calfTwist.quaternion.angleTo(new THREE.Quaternion())).toBeLessThan(1e-6)
+    expect(left.thighTwist.quaternion.angleTo(new THREE.Quaternion())).toBeLessThan(1e-6)
+    expect(left.calf.quaternion.angleTo(new THREE.Quaternion())).toBeGreaterThan(1e-3)
+    anim.dispose()
+
+    // 2. IK, _End, and Collider/Holder helpers before real foot must be ignored, and "der" in Collider/Holder must NOT match right leg.
+    const auxModel = new THREE.Group(), auxStage = new THREE.Group(), auxRoot = new THREE.Group()
+    const auxHips = new THREE.Bone(); auxHips.name = 'Hips'; auxHips.position.set(0, 1.0, 0)
+    // Helper bones appearing earlier in traversal
+    for (const helperName of ['LeftFootIK', 'LeftFoot_End', 'LeftFoot_Collider', 'LeftFootHolder']) {
+      const h = new THREE.Bone(), k = new THREE.Bone(), f = new THREE.Bone()
+      h.name = `${helperName}_Parent`; k.name = `${helperName}_Mid`; f.name = helperName
+      h.position.set(-0.15, 0, 0); k.position.set(0, -0.5, 0); f.position.set(0, -0.5, 0)
+      h.add(k); k.add(f); auxHips.add(h)
+    }
+    // Only ONE real leg (Left) -> Collider/Holder must NOT spoof the right leg!
+    const realLHip = new THREE.Bone(), realLKnee = new THREE.Bone(), realLFoot = new THREE.Bone()
+    realLHip.name = 'LeftUpLeg'; realLKnee.name = 'LeftLeg'; realLFoot.name = 'LeftFoot'
+    realLHip.position.set(-0.15, 0, 0); realLKnee.position.set(0, -0.5, -0.05); realLFoot.position.set(0, -0.5, 0.05)
+    realLHip.add(realLKnee); realLKnee.add(realLFoot); auxHips.add(realLHip)
+    auxModel.add(auxHips); auxStage.add(auxModel); auxRoot.add(auxStage)
+    const oneRealAnim = new ModelAnimation(auxStage, auxModel, [])
+    expect(oneRealAnim.footLockAvailable).toBe(false)
+    oneRealAnim.dispose()
+
+    // Now add real Right leg (with an IK helper parented between calf and foot): must skip LeftFootIK/_End/_Collider and resolve both real legs.
+    const realRHip = new THREE.Bone(), realRKnee = new THREE.Bone(), rIk = new THREE.Bone(), realRFoot = new THREE.Bone()
+    realRHip.name = 'RightUpLeg'; realRKnee.name = 'RightLeg'; rIk.name = 'RightLeg_IK'; realRFoot.name = 'RightFoot'
+    realRHip.position.set(0.15, 0, 0); realRKnee.position.set(0, -0.5, -0.05); rIk.position.set(0, 0, 0); realRFoot.position.set(0, -0.5, 0.05)
+    realRHip.add(realRKnee); realRKnee.add(rIk); rIk.add(realRFoot); auxHips.add(realRHip)
+    const auxClip = new THREE.AnimationClip('AuxWalk', 2, [new THREE.VectorKeyframeTrack('Hips.position', [0, 2], [0, 1.0, 0, 0, 1.0, 0])])
+    const twoRealAnim = new ModelAnimation(auxStage, auxModel, [auxClip], time => { auxRoot.position.x = time * 0.2 })
+    expect(twoRealAnim.footLockAvailable).toBe(true)
+    twoRealAnim.seek(e, 0, false)
+    const realAnchor = realLFoot.getWorldPosition(new THREE.Vector3())
+    twoRealAnim.seek(e, 0.3, false)
+    expect(realLFoot.getWorldPosition(new THREE.Vector3()).distanceTo(realAnchor)).toBeLessThan(1e-6)
+    expect(rIk.quaternion.angleTo(new THREE.Quaternion())).toBeLessThan(1e-6)
+    twoRealAnim.dispose()
+  })
+
+  it('preflight silences foot-sliding warning only when footLockAvailable is true', async () => {
+    const doc = createProject('PreflightFeet')
+    const scene = doc.scenes[0]!
+    const shot = scene.shots[0]!
+    shot.duration = 4
+    const modelEnt = Object.assign(createEntity('custom.walker', 'Walker', { x: 0, y: 0, z: 0 }), {
+      sourceFile: 'assets/walker.glb',
+      footLock: true
+    })
+    scene.entities.push(modelEnt)
+    scene.blocking[0]!.tracks.push({
+      entityId: modelEnt.id,
+      marks: [
+        createActorMark({ x: 0, y: 0, z: 0 }, 0, 'walk'),
+        createActorMark({ x: 8.4, y: 0, z: 0 }, 2, 'walk')
+      ]
+    })
+
+    let available = false
+    registerSceneManager({
+      modelRootMotion: () => ({ clipName: 'Walk', rootSpeed: 1.4 }),
+      modelFootLockAvailable: () => available
+    } as unknown as SceneManager)
+    try {
+      const [warned] = await prepareShotExports(scene, [shot], getProfile('seedance-2'), true, '/proj')
+      expect(warned!.report.warnings.some(w => /foot sliding/i.test(w))).toBe(true)
+
+      available = true
+      const [silenced] = await prepareShotExports(scene, [shot], getProfile('seedance-2'), true, '/proj')
+      expect(silenced!.report.warnings.some(w => /foot sliding/i.test(w))).toBe(false)
+    } finally {
+      registerSceneManager(null)
+    }
   })
 })
