@@ -189,19 +189,23 @@ test('imports a skinned GLB and sidecar glTF and seeks the same pose in the view
   }, entityId)
   expect(report).toEqual({ exportY: 2, earlierY: 1, equal: true })
 
-  // A visible skinned triangle on a genuine thigh/knee/ankle chain.
+  // A visible skinned triangle on a genuine two-legged thigh/knee/ankle rig.
   const feetBinary = Buffer.from(binary)
   for (const offset of [36, 40, 44]) feetBinary[offset] = 2
   new Float32Array(feetBinary.buffer, feetBinary.byteOffset + 104, 6).set([0, 1.6, 0, 0.1, 1.6, 0])
   const feetPath = join(smokeDir, 'feet.gltf')
   writeFileSync(join(smokeDir, 'feet.bin'), feetBinary)
   writeFileSync(feetPath, JSON.stringify({ ...document,
+    scenes: [{ nodes: [0, 1, 4] }],
     buffers: [{ byteLength: feetBinary.length, uri: 'feet.bin' }],
     nodes: [{ name: 'Body', mesh: 0, skin: 0 },
       { name: 'LeftUpLeg', children: [2], translation: [0, 1.6, 0] },
       { name: 'LeftLeg', children: [3], translation: [0, -0.8, 0.3] },
-      { name: 'LeftFoot', translation: [0, -0.8, -0.3] }],
-    skins: [{ joints: [1, 2, 3] }]
+      { name: 'LeftFoot', translation: [0, -0.8, -0.3] },
+      { name: 'RightUpLeg', children: [5], translation: [0.3, 1.6, 0] },
+      { name: 'RightLeg', children: [6], translation: [0, -0.8, 0.3] },
+      { name: 'RightFoot', translation: [0, -0.8, -0.3] }],
+    skins: [{ joints: [1, 2, 3, 4, 5, 6] }]
   }))
   const feet = await control<Model>('import_model', { sourcePath: feetPath, x: 2, z: -2, footLock: true })
   const locked = await page.evaluate(id => {

@@ -716,7 +716,8 @@ export class SceneManager {
           visual.root.position.set(pose.position.x, pose.position.y, pose.position.z)
           if (!this.entityHasTrack(id) && !visual.entity.attachedTo) visual.root.position.y = visual.entity.transform.position.y
           visual.root.rotation.y = pose.heading
-        }, () => useStore.getState().toast(`${visual.entity.name}: foot-lock unavailable; no foot/ankle/toe leg chains found.`, 'error'))
+          return { attached: this.evaluator?.isEntityAttached(id, time) }
+        }, () => useStore.getState().toast(`${visual.entity.name}: foot-lock unavailable; fewer than two foot/ankle/toe leg chains found.`, 'error'))
         visual.animation.seek(
           visual.entity,
           this.currentState().time,

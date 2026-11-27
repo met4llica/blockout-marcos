@@ -6,9 +6,31 @@ const mul = (a: V3, s: number): V3 => ({ x: a.x * s, y: a.y * s, z: a.z * s })
 const dot = (a: V3, b: V3) => a.x * b.x + a.y * b.y + a.z * b.z
 const length = (a: V3) => Math.hypot(a.x, a.y, a.z)
 
-/** Clip-space height comparison: independent of blocking speed and world translation. */
-export function animationFootContact(height: number, lowest: number, wasPlanted: boolean): boolean {
-  return height - lowest <= (wasPlanted ? 0.045 : 0.02)
+/**
+ * Clip-space height comparison: independent of blocking speed and world translation.
+ * A foot must stay close to both the lowest current foot AND the clip/ground floor,
+ * preventing mid-air pinning during jumps, run flight phases or floating clips.
+ */
+export function animationFootContact(
+  height: number,
+  lowest: number,
+  wasPlanted: boolean,
+  floor = lowest,
+  maxGroundHeight = Infinity
+): boolean {
+  const relativeLimit = wasPlanted ? 0.045 : 0.02
+  const floorLimit = wasPlanted ? 0.075 : 0.05
+  const groundLimit = wasPlanted ? maxGroundHeight + 0.025 : maxGroundHeight
+  return (
+    height - lowest <= relativeLimit &&
+    height - floor <= floorLimit &&
+    height <= groundLimit
+  )
+}
+
+/** True when an entity rotates in place without translating (idle turn / pivot). */
+export function isSpinningInPlace(linearSpeed: number, angularSpeed: number): boolean {
+  return Math.abs(angularSpeed) > 0.08 && linearSpeed < 0.12
 }
 
 export function footReleaseWeight(seconds: number): number {

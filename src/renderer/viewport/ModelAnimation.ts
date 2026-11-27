@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { FootLock } from './FootLock'
+import { FootLock, type FootSampleResult } from './FootLock'
 import { modelClipTime, selectModelClip } from '@engine/model-animation'
 import type { Entity } from '@engine/types'
 
@@ -9,6 +9,7 @@ export class ModelAnimation {
   private readonly start = new THREE.Vector3()
   private readonly sample = new THREE.Vector3()
   private readonly feet: FootLock
+  private readonly clipFloors = new WeakMap<THREE.AnimationClip, number>()
   private warnedMissingFeet = false
   private active?: THREE.AnimationClip
 
@@ -16,8 +17,8 @@ export class ModelAnimation {
     private readonly stage: THREE.Group,
     private readonly model: THREE.Object3D,
     private readonly clips: readonly THREE.AnimationClip[],
-    private readonly worldAt?: (time: number) => void,
-    private readonly warnMissingFeet: () => void = () => console.warn('Foot lock unavailable: no foot/ankle/toe leg chains found.')
+    private readonly worldAt?: (time: number) => FootSampleResult | void,
+    private readonly warnMissingFeet: () => void = () => console.warn('Foot lock unavailable: requires two foot/ankle/toe leg chains.')
   ) {
     this.feet = new FootLock(model)
     this.mixer = new THREE.AnimationMixer(model)
@@ -49,17 +50,62 @@ export class ModelAnimation {
     }
   }
 
-  seek(entity: Entity, shotTime: number, hasMarks: boolean, offsetOverride?: number, worldAt?: (time: number) => void): void {
+  private clipFloor(entity: Entity, offsetOverride?: number): number | undefined {
+    if (!this.feet.available) return undefined
+    const clip = selectModelClip(this.clips, entity.animationClip)
+    if (!clip) return undefined
+    const scaleY = Math.max(Math.abs(this.stage.getWorldScale(new THREE.Vector3()).y), 1e-6)
+    if ((entity.animationSpeed ?? 1) === 0) {
+      const previousClip = this.active, previousTime = this.mixer.time, previousPos = this.stage.position.clone()
+      try {
+        this.stage.position.set(0, 0, 0)
+        this.activate(clip)
+        this.mixer.setTime(modelClipTime(0, clip.duration, offsetOverride ?? entity.animationOffset, 0))
+        return Math.min(...this.feet.footHeights())
+      } finally {
+        if (previousClip) { this.activate(previousClip); this.mixer.setTime(previousTime) }
+        else { this.mixer.stopAllAction(); this.active = undefined; this.mixer.setTime(previousTime) }
+        this.stage.position.copy(previousPos)
+      }
+    }
+    let unscaled = this.clipFloors.get(clip)
+    if (unscaled === undefined) {
+      const previousClip = this.active, previousTime = this.mixer.time, previousPos = this.stage.position.clone()
+      try {
+        this.stage.position.set(0, 0, 0)
+        this.activate(clip)
+        const steps = clip.duration > 0 ? Math.max(1, Math.min(300, Math.ceil(clip.duration * 60))) : 0
+        let minH = Infinity
+        for (let i = 0; i <= steps; i++) {
+          this.mixer.setTime(steps > 0 ? (i / steps) * clip.duration : 0)
+          const heights = this.feet.footHeights()
+          for (const h of heights) minH = Math.min(minH, h / scaleY)
+        }
+        unscaled = Number.isFinite(minH) ? minH : 0
+        this.clipFloors.set(clip, unscaled)
+      } finally {
+        if (previousClip) { this.activate(previousClip); this.mixer.setTime(previousTime) }
+        else { this.mixer.stopAllAction(); this.active = undefined; this.mixer.setTime(previousTime) }
+        this.stage.position.copy(previousPos)
+      }
+    }
+    return unscaled * scaleY
+  }
+
+  seek(entity: Entity, shotTime: number, hasMarks: boolean, offsetOverride?: number, worldAt?: (time: number) => FootSampleResult | void): void {
     this.feet.restore()
     if (entity.footLock && !this.feet.available && !this.warnedMissingFeet) {
       this.warnedMissingFeet = true
       this.warnMissingFeet()
     }
     if (entity.footLock) {
+      const floor = this.clipFloor(entity, offsetOverride)
       this.feet.apply(shotTime, time => {
-        ;(worldAt ?? this.worldAt)?.(time)
+        const pose = (worldAt ?? this.worldAt)?.(time)
         this.samplePose(entity, time, hasMarks, offsetOverride)
-      })
+        const attached = pose?.attached ?? (Boolean(entity.attachedTo) && !hasMarks)
+        return { attached }
+      }, { clipFloor: floor })
     } else this.samplePose(entity, shotTime, hasMarks, offsetOverride)
   }
 

@@ -407,6 +407,23 @@ export class ShotEvaluator {
     }
   }
 
+  /** True when the entity is riding another entity at time t (marriage or boarding). */
+  isEntityAttached(entityId: string, t: number): boolean {
+    const time = Math.min(Math.max(0, t), this.shot.duration)
+    const board = this.boardMarks.get(entityId)
+    if (board) {
+      let active: ActorMark | null = null
+      for (const m of board) if (time >= m.time) active = m
+      if (active?.attachTo && this.scene.entities.some(e => e.id === active.attachTo)) return true
+    }
+    const entity = this.scene.entities.find(e => e.id === entityId)
+    if (entity?.attachedTo && entity.attachedLocal && this.scene.entities.some(e => e.id === entity.attachedTo)) {
+      const firstMark = this.trackFirstTime.get(entity.id)
+      if (firstMark === undefined || time < firstMark) return true
+    }
+    return false
+  }
+
   private lastTravelHeading<M extends MarkBase>(legs: Leg<M>[], t: number): number | null {
     // Heading held after finishing a leg = tangent at that leg's end.
     let latest: Leg<M> | null = null

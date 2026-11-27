@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
+import { ShotEvaluator } from '../../src/engine/evaluate'
 import { animationFootContact, footContact, footReleaseWeight, solveTwoBoneIK } from '../../src/engine/foot-lock'
-import { createEntity, createProject, parseProject, serializeProject, validateProject } from '../../src/engine/schema'
+import { createActorMark, createEntity, createProject, parseProject, serializeProject, validateProject } from '../../src/engine/schema'
 import { ModelAnimation } from '../../src/renderer/viewport/ModelAnimation'
 
 function rig(speed = 0.05) {
@@ -9,10 +10,41 @@ function rig(speed = 0.05) {
   const hip = new THREE.Bone(), knee = new THREE.Bone(), foot = new THREE.Bone()
   hip.name = 'LeftUpLeg'; knee.name = 'LeftLeg'; foot.name = 'LeftFoot'
   hip.position.set(0, 1.6, 0); knee.position.set(0, -0.8, 0.3); foot.position.set(0, -0.8, -0.3)
-  hip.add(knee); knee.add(foot); model.add(hip); stage.add(model); root.add(stage)
+  hip.add(knee); knee.add(foot)
+  const rightHip = new THREE.Bone(), rightKnee = new THREE.Bone(), rightFoot = new THREE.Bone()
+  rightHip.name = 'RightUpLeg'; rightKnee.name = 'RightLeg'; rightFoot.name = 'RightFoot'
+  rightHip.position.set(0.3, 1.6, 0); rightKnee.position.set(0, -0.8, 0.3); rightFoot.position.set(0, -0.8, -0.3)
+  rightHip.add(rightKnee); rightKnee.add(rightFoot)
+  model.add(hip, rightHip); stage.add(model); root.add(stage)
   const clip = new THREE.AnimationClip('Slip', 2, [new THREE.VectorKeyframeTrack('LeftUpLeg.position', [0, 2], [0, 1.6, 0, 0.1, 1.6, 0])])
   const animation = new ModelAnimation(stage, model, [clip], time => { root.position.x = time * speed })
-  return { root, hip, knee, foot, animation }
+  return { root, hip, knee, foot, rightHip, rightKnee, rightFoot, animation }
+}
+
+function bipedRig(
+  tracks: THREE.KeyframeTrack[],
+  duration = 2,
+  worldAt?: (time: number, root: THREE.Group) => void | { attached?: boolean },
+  warn?: () => void
+) {
+  const root = new THREE.Group(), stage = new THREE.Group(), model = new THREE.Group()
+  const hips = new THREE.Bone()
+  hips.name = 'Hips'; hips.position.set(0, 1.0, 0)
+  const makeLeg = (side: 'Left' | 'Right', x: number) => {
+    const hip = new THREE.Bone(), knee = new THREE.Bone(), foot = new THREE.Bone()
+    hip.name = `${side}UpLeg`; knee.name = `${side}Leg`; foot.name = `${side}Foot`
+    hip.position.set(x, 0, 0)
+    knee.position.set(0, -0.5, -0.05)
+    foot.position.set(0, -0.5, 0.05)
+    hip.add(knee); knee.add(foot); hips.add(hip)
+    return { hip, knee, foot }
+  }
+  const left = makeLeg('Left', -0.15)
+  const right = makeLeg('Right', 0.15)
+  model.add(hips); stage.add(model); root.add(stage)
+  const clip = new THREE.AnimationClip('Biped', duration, tracks)
+  const animation = new ModelAnimation(stage, model, [clip], worldAt ? time => worldAt(time, root) : undefined, warn)
+  return { root, stage, model, hips, left, right, animation }
 }
 const entity = () => Object.assign(createEntity('custom.test', 'Test', { x: 0, y: 0, z: 0 }), { footLock: true })
 
@@ -97,5 +129,139 @@ describe('foot lock', () => {
     expect(parseProject(serializeProject(doc)).doc!.scenes[0]!.entities[0]!.footLock).toBe(true)
     Object.assign(e, { footLock: 'true' })
     expect(validateProject(doc).some(issue => issue.path.endsWith('.footLock'))).toBe(true)
+  })
+
+  it('disables foot-lock and warns once when only one leg is detected', () => {
+    const warn = vi.fn()
+    const root = new THREE.Group(), stage = new THREE.Group(), model = new THREE.Group()
+    const hip = new THREE.Bone(), knee = new THREE.Bone(), foot = new THREE.Bone()
+    hip.name = 'LeftUpLeg'; knee.name = 'LeftLeg'; foot.name = 'LeftFoot'
+    hip.position.set(0, 1.0, 0); knee.position.set(0, -0.5, -0.05); foot.position.set(0, -0.5, 0.05)
+    hip.add(knee); knee.add(foot); model.add(hip); stage.add(model); root.add(stage)
+    const clip = new THREE.AnimationClip('OneLeg', 2, [new THREE.VectorKeyframeTrack('LeftUpLeg.position', [0, 2], [0, 1.0, 0, 0, 1.0, 0])])
+    const anim = new ModelAnimation(stage, model, [clip], time => { root.position.x = time * 1.0 }, warn)
+    expect(anim.footLockAvailable).toBe(false)
+    const e = entity()
+    anim.seek(e, 0, false)
+    const startX = foot.getWorldPosition(new THREE.Vector3()).x
+    anim.seek(e, 0.5, false)
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(foot.getWorldPosition(new THREE.Vector3()).x - startX).toBeCloseTo(0.5, 5)
+    anim.dispose()
+  })
+
+  it('does not pin either foot during jump flight phase or in an airborne-only clip', () => {
+    // Jump: grounded at t=0, airborne at t=0.5 (both feet ~0.55m above floor), lands at t=1.0
+    const jumpTracks = [
+      new THREE.VectorKeyframeTrack('Hips.position', [0, 0.15, 0.5, 0.85, 1.0], [
+        0, 1.0, 0,
+        0, 1.0, 0,
+        0, 1.55, 0,
+        0, 1.0, 0,
+        0, 1.0, 0
+      ]),
+      new THREE.VectorKeyframeTrack('RightUpLeg.position', [0, 0.5, 1.0], [
+        0.15, 0, 0,
+        0.15, 0.1, 0,
+        0.15, 0, 0
+      ])
+    ]
+    const locked = bipedRig(jumpTracks, 1.0, (time, r) => { r.position.z = -time * 1.5 })
+    const raw = bipedRig(jumpTracks, 1.0, (time, r) => { r.position.z = -time * 1.5 })
+    const eLocked = entity()
+    const eRaw = { ...entity(), footLock: false }
+    locked.animation.seek(eLocked, 0.5, false)
+    raw.root.position.z = -0.5 * 1.5
+    raw.animation.seek(eRaw, 0.5, false)
+    expect(locked.left.foot.getWorldPosition(new THREE.Vector3()).distanceTo(raw.left.foot.getWorldPosition(new THREE.Vector3()))).toBeLessThan(1e-5)
+    expect(locked.right.foot.getWorldPosition(new THREE.Vector3()).distanceTo(raw.right.foot.getWorldPosition(new THREE.Vector3()))).toBeLessThan(1e-5)
+    locked.animation.dispose(); raw.animation.dispose()
+
+    // Pure airborne clip: both feet hover 0.45m..0.55m above origin the entire clip
+    const airTracks = [
+      new THREE.VectorKeyframeTrack('Hips.position', [0, 0.5, 1.0], [0, 1.45, 0, 0, 1.55, 0, 0, 1.45, 0])
+    ]
+    const airLocked = bipedRig(airTracks, 1.0, (time, r) => { r.position.x = time * 1.2 })
+    const airRaw = bipedRig(airTracks, 1.0, (time, r) => { r.position.x = time * 1.2 })
+    airLocked.animation.seek(eLocked, 0.5, false)
+    airRaw.root.position.x = 0.5 * 1.2
+    airRaw.animation.seek(eRaw, 0.5, false)
+    expect(airLocked.left.foot.getWorldPosition(new THREE.Vector3()).distanceTo(airRaw.left.foot.getWorldPosition(new THREE.Vector3()))).toBeLessThan(1e-5)
+    expect(airLocked.right.foot.getWorldPosition(new THREE.Vector3()).distanceTo(airRaw.right.foot.getWorldPosition(new THREE.Vector3()))).toBeLessThan(1e-5)
+    airLocked.animation.dispose(); airRaw.animation.dispose()
+  })
+
+  it('does not pin feet when an idle two-legged character spins in place', () => {
+    const idleTracks = [
+      new THREE.VectorKeyframeTrack('Hips.position', [0, 2], [0, 1.0, 0, 0, 1.0, 0])
+    ]
+    const locked = bipedRig(idleTracks, 2, (time, r) => { r.rotation.y = time * Math.PI })
+    const raw = bipedRig(idleTracks, 2, (time, r) => { r.rotation.y = time * Math.PI })
+    const eLocked = entity()
+    const eRaw = { ...entity(), footLock: false }
+    locked.animation.seek(eLocked, 1.0, false)
+    raw.root.rotation.y = Math.PI
+    raw.animation.seek(eRaw, 1.0, false)
+    expect(locked.left.foot.getWorldPosition(new THREE.Vector3()).distanceTo(raw.left.foot.getWorldPosition(new THREE.Vector3()))).toBeLessThan(1e-5)
+    expect(locked.right.foot.getWorldPosition(new THREE.Vector3()).distanceTo(raw.right.foot.getWorldPosition(new THREE.Vector3()))).toBeLessThan(1e-5)
+    locked.animation.dispose(); raw.animation.dispose()
+  })
+
+  it('does not pin feet when an entity is mounted via attachedTo or boarding attachTo', () => {
+    const idleTracks = [
+      new THREE.VectorKeyframeTrack('Hips.position', [0, 2], [0, 1.0, 0, 0, 1.0, 0])
+    ]
+    // Case 1: married via entity.attachedTo
+    const marriedLocked = bipedRig(idleTracks, 2, (time, r) => { r.position.x = time * 2 })
+    const marriedRaw = bipedRig(idleTracks, 2, (time, r) => { r.position.x = time * 2 })
+    const eMarried = Object.assign(entity(), { attachedTo: 'bus_1', attachedLocal: { x: 0, y: 0, z: 0, rotY: 0 } })
+    const eMarriedRaw = { ...eMarried, footLock: false }
+    marriedLocked.animation.seek(eMarried, 0.5, false)
+    marriedRaw.root.position.x = 1.0
+    marriedRaw.animation.seek(eMarriedRaw, 0.5, false)
+    expect(marriedLocked.left.foot.getWorldPosition(new THREE.Vector3()).distanceTo(marriedRaw.left.foot.getWorldPosition(new THREE.Vector3()))).toBeLessThan(1e-5)
+    expect(marriedLocked.right.foot.getWorldPosition(new THREE.Vector3()).distanceTo(marriedRaw.right.foot.getWorldPosition(new THREE.Vector3()))).toBeLessThan(1e-5)
+    marriedLocked.animation.dispose(); marriedRaw.animation.dispose()
+
+    // Case 2: boarding via mark.attachTo evaluated by ShotEvaluator
+    const doc = createProject('Boarding')
+    const scene = doc.scenes[0]!
+    const shot = scene.shots[0]!
+    shot.duration = 4
+    const bus = createEntity('vehicle.bus', 'Bus', { x: 0, y: 0, z: 0 })
+    const rider = Object.assign(createEntity('custom.rider', 'Rider', { x: 0, y: 0, z: -2 }), { footLock: true })
+    scene.entities.push(bus, rider)
+    scene.blocking[0]!.tracks.push(
+      {
+        entityId: bus.id,
+        marks: [
+          createActorMark({ x: 0, y: 0, z: 0 }, 0, 'stand'),
+          createActorMark({ x: 0, y: 0, z: 0 }, 1, 'stand'),
+          createActorMark({ x: 6, y: 0, z: 0 }, 3, 'walk')
+        ]
+      },
+      {
+        entityId: rider.id,
+        marks: [
+          createActorMark({ x: 0, y: 0, z: -2 }, 0, 'walk'),
+          Object.assign(createActorMark({ x: 0, y: 0, z: 0 }, 1, 'walk'), { attachTo: bus.id })
+        ]
+      }
+    )
+    const evaluator = new ShotEvaluator(scene, shot)
+    const syncPose = (time: number, r: THREE.Group) => {
+      const pose = evaluator.evaluate(time).entities.find(es => es.entityId === rider.id)!
+      r.position.set(pose.position.x, pose.position.y, pose.position.z)
+      r.rotation.y = pose.heading
+      return { attached: evaluator.isEntityAttached(rider.id, time) }
+    }
+    const boardLocked = bipedRig(idleTracks, 2, syncPose)
+    const boardRaw = bipedRig(idleTracks, 2, syncPose)
+    boardLocked.animation.seek(rider, 2.0, true)
+    syncPose(2.0, boardRaw.root)
+    boardRaw.animation.seek({ ...rider, footLock: false }, 2.0, true)
+    expect(boardLocked.left.foot.getWorldPosition(new THREE.Vector3()).distanceTo(boardRaw.left.foot.getWorldPosition(new THREE.Vector3()))).toBeLessThan(1e-5)
+    expect(boardLocked.right.foot.getWorldPosition(new THREE.Vector3()).distanceTo(boardRaw.right.foot.getWorldPosition(new THREE.Vector3()))).toBeLessThan(1e-5)
+    boardLocked.animation.dispose(); boardRaw.animation.dispose()
   })
 })
