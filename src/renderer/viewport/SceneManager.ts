@@ -2343,10 +2343,22 @@ export class SceneManager {
       // An active gizmo drag owns this object's transform — re-applying the
       // evaluator pose (or foot-lock worldAt replay) every frame would freeze
       // the drag in place. Same for every member of a live group drag and a
-      // puppeteered recording target.
-      if (this.transform.dragging && this.dragStart?.has(es.entityId)) continue
-      if (this.transform.dragging && this.transform.object === visual.root) continue
-      if (puppeteering === es.entityId) continue
+      // puppeteered recording target. Still seek the clip (without foot-lock's
+      // worldAt replay) so imported models keep animating during interaction.
+      const interactiveTransform =
+        (this.transform.dragging && (this.dragStart?.has(es.entityId) || this.transform.object === visual.root)) ||
+        puppeteering === es.entityId
+      if (interactiveTransform) {
+        visual.animation?.seek(
+          visual.entity.footLock ? { ...visual.entity, footLock: false } : visual.entity,
+          t,
+          this.modelUsesBlocking(es.entityId),
+          effectiveModelAnimationOffset(visual.entity, this.shot),
+          undefined,
+          this.sceneRevision
+        )
+        continue
+      }
       visual.root.position.set(es.position.x, es.position.y, es.position.z)
       // Static entities keep their authored Y (a lamp stays on its table);
       // tracked and MARRIED entities take the evaluator's Y (a rider keeps

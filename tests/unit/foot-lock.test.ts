@@ -404,6 +404,97 @@ describe('foot lock', () => {
     view.animation.dispose()
   })
 
+  it.each([false, true])(
+    'keeps animating model clip during gizmo drag, group drag, and puppeteering without overwriting root (footLock=%s)',
+    (footLock) => {
+      const doc = createProject('DragAnim')
+      const scene = doc.scenes[0]!
+      const shot = scene.shots[0]!
+      const actor = Object.assign(createEntity('custom.hero', 'Hero', { x: 0, y: 0, z: 0 }), {
+        sourceFile: 'assets/hero.glb',
+        footLock
+      })
+      scene.entities.push(actor)
+      const evaluator = new ShotEvaluator(scene, shot)
+
+      // Two-legged rig whose Hips.y rises from 1.0 at t=0 to 1.4 at t=2 (so t=0.5 -> 1.1).
+      const tracks = [new THREE.VectorKeyframeTrack('Hips.position', [0, 2], [0, 1.0, 0, 0, 1.4, 0])]
+      const view = bipedRig(tracks, 2, (time, r) => {
+        const pose = evaluator.evaluate(time).entities.find(es => es.entityId === actor.id)
+        if (!pose) return
+        r.position.set(pose.position.x, pose.position.y, pose.position.z)
+        r.rotation.y = pose.heading
+      })
+      const visual = {
+        entity: actor,
+        built: { group: view.stage, setTint: () => undefined },
+        orient: new THREE.Group(),
+        root: view.root,
+        animation: view.animation
+      }
+
+      const runApplyTime = (
+        t: number,
+        opts: { dragging?: boolean; dragObject?: THREE.Object3D | null; groupDrag?: boolean; puppeteering?: boolean } = {}
+      ) => {
+        const fake = {
+          evaluator,
+          shot,
+          docScene: scene,
+          sceneRevision: 1,
+          visuals: new Map([[actor.id, visual]]),
+          transform: { dragging: Boolean(opts.dragging), object: opts.dragObject ?? null },
+          dragStart: opts.groupDrag ? new Map([[actor.id, { pos: new THREE.Vector3(0, 0, 0), rotY: 0 }]]) : null,
+          dragAnchorId: null,
+          recTarget: opts.puppeteering ? actor.id : 'camera',
+          shotCam: new THREE.PerspectiveCamera(),
+          cameraBody: new THREE.Group(),
+          currentState: () => ({ recording: Boolean(opts.puppeteering) }),
+          modelUsesBlocking: () => false,
+          entityHasTrack: () => false,
+          updateVfxCues: () => undefined
+        }
+        ;(SceneManager.prototype as unknown as { applyTime(time: number): void }).applyTime.call(fake, t)
+      }
+
+      // Baseline at t=0 (not dragging; plants feet when footLock=true)
+      runApplyTime(0)
+      const hipsY0 = view.hips.position.y
+      expect(hipsY0).toBeCloseTo(1.0, 5)
+
+      // 1. Direct gizmo drag at t=0.5
+      view.root.position.set(4.5, 0, -2.25)
+      view.root.rotation.y = 0.75
+      runApplyTime(0.5, { dragging: true, dragObject: view.root })
+      expect(view.root.position.toArray()).toEqual([4.5, 0, -2.25])
+      expect(view.root.rotation.y).toBeCloseTo(0.75)
+      expect(view.hips.position.y).toBeCloseTo(1.1, 5)
+      expect(view.hips.position.y).toBeGreaterThan(hipsY0 + 0.05)
+      // Feet follow the dragged root cleanly (prior foot-lock IK restored, not pulling back to origin).
+      expect(view.left.foot.getWorldPosition(new THREE.Vector3()).x).toBeGreaterThan(4.0)
+
+      // 2. Group drag at t=0.5
+      runApplyTime(0)
+      view.root.position.set(-3, 0, 1.5)
+      view.root.rotation.y = -0.4
+      runApplyTime(0.5, { dragging: true, groupDrag: true })
+      expect(view.root.position.toArray()).toEqual([-3, 0, 1.5])
+      expect(view.root.rotation.y).toBeCloseTo(-0.4)
+      expect(view.hips.position.y).toBeCloseTo(1.1, 5)
+
+      // 3. Puppeteering / recording at t=0.5
+      runApplyTime(0)
+      view.root.position.set(2.1, 0, -6.4)
+      view.root.rotation.y = 1.2
+      runApplyTime(0.5, { puppeteering: true })
+      expect(view.root.position.toArray()).toEqual([2.1, 0, -6.4])
+      expect(view.root.rotation.y).toBeCloseTo(1.2)
+      expect(view.hips.position.y).toBeCloseTo(1.1, 5)
+
+      view.animation.dispose()
+    }
+  )
+
   it('preserves the original forward knee bend plane and uses entity heading fallback for straight legs', () => {
     const distance = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) =>
       Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
