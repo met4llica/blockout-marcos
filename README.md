@@ -1,5 +1,32 @@
 <!-- Modified for cross-platform Windows support in 2026; see MODIFICATIONS.md. -->
 
+> **About this fork.** This is an independent fork of
+> [Blockout](https://github.com/wassermanproductions/blockout) by Sam Wasserman,
+> maintained by [met4llica](https://github.com/met4llica). It is not affiliated with
+> or endorsed by the original author. All original credits, `LICENSE` (Apache 2.0)
+> and `NOTICE` are kept; every change is listed in [MODIFICATIONS.md](MODIFICATIONS.md).
+>
+> It adapts Blockout to a real previs → AI video workflow (Seedance 2.5, vertical 9:16 reels):
+>
+> - **Imported animated characters:** GLB / glTF / FBX with skeleton and animation clip,
+>   imported in one undoable step; out-of-range FBX scale (e.g. Mixamo centimetres) is
+>   normalised to human height.
+> - **Foot lock:** two-bone IK pins the planted foot to the ground so imported walk cycles
+>   stop sliding (stance detected in animation space, with hysteresis and smooth release).
+> - **Shot continuity:** a new shot can continue from the last exported frame of the
+>   previous one (positions, root motion, poses, camera and lens), with splice review of
+>   real first/last frames of each generated variant.
+> - **Prompt profile for Seedance 2.5:** cinema-language prompt blocks (camera fidelity,
+>   physics and contact, subject orientation, timing beats), `@Image` continuity roles and
+>   character / location sheets.
+> - **Reel layer:** 9:16 safe zone, timed text and voiceover exported as SRT, reel brief
+>   per shot and per scene, 480p preview strip.
+> - **Preflight:** warnings for frozen shots, unrealistic speeds and 9:16 crops before rendering.
+> - **Extended MCP server:** projects, shots, marks, continuity, reel layers, variants,
+>   model import/animation and export jobs (status, cancel, retry) drivable by an agent.
+>
+> Upstream documentation follows unchanged.
+
 <div align="center">
 
 <img src="docs/images/logo.png" alt="Blockout logo" width="340" />
